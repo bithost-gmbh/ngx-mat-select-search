@@ -35,7 +35,7 @@
     "@angular/material": "^17.0.0 || ^18.0.0 || ^19.0.0 || ^20.0.0 || ^21.0.0 || ^22.0.0"
   },
   "devDependencies": {
-    "@angular/build": "^21.2.19",
+    "@angular/build": "^22.3.1",
     "@angular/cdk": "^21.2.14",
     "@angular/cli": "^21.2.19",
     "@angular/common": "^21.2.18",
