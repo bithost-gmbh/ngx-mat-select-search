@@ -1,19 +1,17 @@
-# Live PR Demo Previews:
-#   1. Automatic (`workflow_run` after `CI` succeeds): for human PRs targeting `master`
-#      that modify ONLY frontend source files under `src/` (`.ts`, `.html`, `.scss`, `.css`).
-#      External fork PRs already require maintainer approval (`all_external_contributors`)
-#      before `CI` runs.
-#   2. On-demand (`issue_comment`): maintainers with write/maintain/admin access can
-#      comment `/preview` (main demo only) or `/preview --with-example` (also deploys
-#      `ngx-mat-select-search-example` with live Playwright E2E) on ANY open PR.
+# Maintainer-triggered live PR demo preview via `/preview` comment directly on any PR.
 #
-# In both modes, the clickable preview URL is posted (and updated in-place on new
-# commits) directly on the PR conversation.
+# Usage (maintainers with write/maintain/admin access):
+#   - Comment `/preview` on an open PR -> deploys the main demo app to
+#     https://bithost-gmbh.github.io/ngx-mat-select-search/pr-<N>/ and posts
+#     (or updates in-place) a clickable link directly on the PR.
+#   - Comment `/preview --with-example` -> also packs the candidate tarball into
+#     ngx-mat-select-search-example at /pr-<N>/ with live Playwright E2E.
 #
 # Security & job-isolation model (only maintainers are trusted):
-# - Never uses `pull_request_target`; workflow code & scripts always run from `master`.
-# - `authorize` pins the exact 40-char `head.sha` (and checks maintainer collaborator
-#   permission on `/preview` comments, or strict `src/`-only diff on `workflow_run`).
+# - Triggered solely by `issue_comment` (runs workflow code strictly from `master`,
+#   never uses `pull_request_target`).
+# - `authorize` verifies the commenter has `admin`, `maintain`, or `write`
+#   collaborator permission via GitHub API and pins the PR's exact 40-char `head.sha`.
 # - `build-candidate-demo` runs in an isolated VM (`contents: read`, ZERO secrets,
 #   `persist-credentials: false`, NO `master` Actions cache), checks out `refs/pull/<N>/head`,
 #   asserts `git rev-parse HEAD == target_sha` BEFORE running `npm ci` (prevents TOCTOU
@@ -21,17 +19,12 @@
 # - `assemble-main-preview` runs on a fresh VM, builds `/` from `master`, rejects symlinks
 #   in the candidate artifact, and copies static files ONLY into `/pr-<N>/`.
 # - `deploy-main-preview` executes zero repository code.
-name: PR Preview
+name: PR Preview (/preview)
 
 on:
   issue_comment:
     types:
       - created
-  workflow_run:
-    workflows:
-      - "CI"
-    types:
-      - completed
 
 permissions:
   contents: read
@@ -42,18 +35,14 @@ concurrency:
 
 jobs:
   authorize:
-    name: Authorize & Resolve PR Preview
-    if: |
-      (github.event_name == 'issue_comment' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/preview')) ||
-      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success')
+    name: Authorize /preview Request
+    if: github.event.issue.pull_request && startsWith(github.event.comment.body, '/preview')
     runs-on: ubuntu-latest
     permissions:
       contents: read
       issues: write
-      pull-requests: read
     outputs:
       authorized: ${{ steps.resolve.outputs.authorized }}
-      trigger: ${{ steps.resolve.outputs.trigger }}
       pr_number: ${{ steps.resolve.outputs.pr_number }}
       target_ref: ${{ steps.resolve.outputs.target_ref }}
       target_sha: ${{ steps.resolve.outputs.target_sha }}
@@ -68,17 +57,15 @@ jobs:
           path: scripts-repo
           persist-credentials: false
 
-      - name: Authorize request and pin PR head SHA
+      - name: Verify maintainer permission and pin PR head SHA
         id: resolve
         env:
-          EVENT_NAME: ${{ github.event_name }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.issue.number }}
           COMMENT_ID: ${{ github.event.comment.id }}
           COMMENT_USER: ${{ github.event.comment.user.login }}
           COMMENT_BODY: ${{ github.event.comment.body }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: node scripts-repo/.github/scripts/resolve-pr-preview.mjs
 
   # Isolated untrusted VM: zero secrets, no master cache, TOCTOU SHA check before npm ci.
@@ -104,7 +91,7 @@ jobs:
         run: |
           ACTUAL_SHA="$(git rev-parse HEAD)"
           if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-            echo "::error::PR head changed after preview was authorized (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA})"
+            echo "::error::PR head changed after /preview was authorized (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA})"
             exit 1
           fi
 
@@ -247,5 +234,4 @@ jobs:
           MAIN_PREVIEW_URL: ${{ needs.deploy-main-preview.outputs.preview_url }}
           EXAMPLE_PREVIEW_URL: ${{ needs.deploy-example-preview.outputs.preview_url }}
           EXAMPLE_RUN_URL: ${{ needs.deploy-example-preview.outputs.run_url }}
-          TRIGGER_LABEL: ${{ needs.authorize.outputs.trigger }}
         run: bash scripts-repo/.github/scripts/comment-pr-preview.sh

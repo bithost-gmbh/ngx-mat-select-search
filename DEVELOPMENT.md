@@ -30,24 +30,15 @@ npm run build-lib          # Build partial-Ivy npm package into dist-lib/
    - `chore:`, `ci:`, `docs:`, `refactor:`, `test:`, `build:` -> omitted from `CHANGELOG.md` (unless breaking)
    - To force a specific version (e.g. `10.0.0`), include a `Release-As: 10.0.0` commit footer.
 
-## Live Build Previews Directly on Pull Requests
+## Triggering a Live Build Preview Directly from Any PR (Maintainers)
 
-### Automatic (`src/`-only PRs)
+### Fast path: comment `/preview` directly on the PR (recommended)
 
-When `CI` succeeds on any human PR targeting `master` that modifies **only** frontend source files under `src/` (`.ts`, `.html`, `.scss`, `.css`), `.github/workflows/pr-preview.yml` automatically:
-1. Pins the exact `head.sha` that passed `CI` (verified before `npm ci` to block TOCTOU force-pushes).
-2. Builds the demo app in an isolated zero-secret VM and deploys to `https://bithost-gmbh.github.io/ngx-mat-select-search/pr-<PR_NUMBER>/` (leaving live `/` untouched).
-3. Posts (and updates in-place on subsequent pushes) a clickable preview comment directly on the PR.
-
-> For external fork PRs, `all_external_contributors` still requires you to review the diff and click **Approve and run** before `CI` (and therefore the preview) runs. Note that GitHub Pages sites under `bithost-gmbh.github.io` share one browser origin, so always inspect external `src/` diffs before approving CI.
-
-### On-demand: comment `/preview` directly on any PR (Maintainers)
-
-For PRs that also touch non-`src/` files (e.g. `package.json`, `angular.json`) or when you also want the example app + live Playwright E2E:
+You don't need to leave the PR page or build the example app:
 
 1. Inspect the PR diff first.
-2. Comment **`/preview`** directly on the PR (in GitHub web or mobile) -> reacts with 👀, builds & deploys `https://bithost-gmbh.github.io/ngx-mat-select-search/pr-<PR_NUMBER>/`, and replies (or updates in-place) directly on the PR.
-3. Comment **`/preview --with-example`** to also build the candidate `.tgz` into `ngx-mat-select-search-example`, deploy `https://bithost-gmbh.github.io/ngx-mat-select-search-example/pr-<PR_NUMBER>/`, and run live Playwright E2E.
+2. Comment **`/preview`** directly on the PR (in GitHub web or mobile) -> `.github/workflows/pr-preview.yml` verifies maintainer write/maintain/admin access, pins `head.sha`, reacts with 👀, builds the demo in an isolated zero-secret VM, deploys `https://bithost-gmbh.github.io/ngx-mat-select-search/pr-<PR_NUMBER>/` (leaving live `/` intact), and **posts (or updates in-place) the clickable link directly on the PR**.
+3. Want the example app + live Playwright E2E too? Comment **`/preview --with-example`** instead (also deploys `https://bithost-gmbh.github.io/ngx-mat-select-search-example/pr-<PR_NUMBER>/`).
 
 ### Manual alternative (`Actions -> Release & Preview -> Run workflow`)
 
@@ -73,7 +64,7 @@ gh workflow run release.yml \
   -f deploy_example_app=false
 ```
 
-> **Security note**: Untrusted PR code runs strictly in isolated build VMs (`contents: read`, zero secrets, `persist-credentials: false`, no `master` Actions cache), and `pr-preview.yml` verifies `HEAD == target_sha` before `npm ci`. Still inspect an external PR's diff before approving CI or deploying its compiled frontend bundle to GitHub Pages.
+> **Security note**: Untrusted PR code runs strictly in isolated build VMs (`contents: read`, zero secrets, `persist-credentials: false`, no `master` Actions cache), and `pr-preview.yml` verifies `HEAD == target_sha` before `npm ci` to block TOCTOU force-pushes. Still inspect an external PR's diff before deploying its compiled frontend bundle to GitHub Pages.
 
 ## Release Process (End-to-End)
 
@@ -83,9 +74,8 @@ Releases run entirely in GitHub Actions — **never run `npm publish` locally**.
 2. **Review the automated Release PR & live `/prerelease/` preview**:
    - `release-please` automatically opens/updates a Release PR (`chore(master): release X.Y.Z`) updating `CHANGELOG.md`, `package.json`, `package-lock.json`, `.release-please-manifest.json`, and `MatSelectSearchVersion`.
    - `Release & Preview` builds and packs the candidate `.tgz`, deploys it to `https://bithost-gmbh.github.io/ngx-mat-select-search-example/prerelease/`, runs live Playwright E2E against it, and comments the preview + E2E run links directly on the Release PR.
-3. **Verify green checks & squash-merge the Release PR** (keeping title `chore(master): release X.Y.Z`):
-   - **Automatic CI checks without close/reopen**: create a fine-grained PAT scoped **only** to `bithost-gmbh/ngx-mat-select-search` (`Contents: Read and write`, `Pull requests: Read and write`) and save it as repository secret **`RELEASE_PLEASE_TOKEN`**. `release.yml` automatically uses it so every Release PR triggers required CI checks automatically.
-   - *(Fallback if `RELEASE_PLEASE_TOKEN` is not configured)*: close & reopen (or click **Update branch** on) the Release PR so required CI checks run and pass before merging.
+3. **Trigger checks & squash-merge the Release PR** (keeping title `chore(master): release X.Y.Z`):
+   - Because `release-please` opens PRs with `GITHUB_TOKEN` (minimizing PAT blast radius), close & reopen the Release PR (or click **Update branch** if behind `master` — handled automatically by the maintainer skill) so required CI checks run and pass, then squash-merge it.
 4. **Approve staging on GitHub Actions**:
    - Merging cuts the bare semver GitHub tag & Release (e.g. `9.1.0`), re-verifies the tarball + live `/prerelease/` E2E, and pauses at **`Stage on npm (OIDC Trusted Publishing)`** in the `npm-publish` environment.
    - Open the workflow run -> **Review deployments** -> approve **`npm-publish`**. CI runs `npm stage publish <tgz> --provenance --access public` (no static `NPM_TOKEN`).
