@@ -36,5 +36,5 @@ This directory holds the shell and Node.js scripts used by `.github/workflows/*.
 | `publish-npm.sh` | `release.yml` | Verifies npm CLI version and tarball `name`/`version` metadata, then runs `npm stage publish <tgz> --provenance --access public` and logs 2FA approval instructions. |
 | `dispatch-example-sync.sh` | `release.yml` | Dispatches `sync-package.yml` on `ngx-mat-select-search-example` (`mode: sync-example`) after a staged version is approved with 2FA on npmjs.com to update StackBlitz. |
 | `close-failing-dependabot-pr.mjs` | `dependabot-triage.yml` | Closes open `dependabot[bot]` PRs when `CI` or `Angular Compatibility Matrix` fails, leaving human PRs untouched. |
-| `verify-preview-comment.mjs` | `pr-preview-comment.yml` | Verifies maintainer collaborator permission (`admin`/`maintain`/`write`) on `/preview` PR comments, reacts with 👀, and pins the exact PR `head.sha` (TOCTOU-safe). |
-| `comment-pr-preview.sh` | `pr-preview-comment.yml` | Posts the clickable live `/pr-<N>/` demo preview link(s) directly onto the pull request. |
+| `resolve-pr-preview.mjs` | `pr-preview.yml` | Authorizes `/preview` PR comments (maintainer permission + 👀 reaction) and `src/`-only post-CI auto-previews, pinning the exact PR `head.sha` (TOCTOU-safe). |
+| `comment-pr-preview.sh` | `pr-preview.yml`, `release.yml` | Posts (or updates in-place) the clickable live `/pr-<N>/` demo preview link(s) directly onto the pull request. |

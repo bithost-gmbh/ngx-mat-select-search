@@ -36,11 +36,16 @@ if ! [[ "$TARGET" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "$TARGET" == -* ]] || [[ "$TARG
   exit 1
 fi
 
+PR_NUMBER=""
+if [[ "$TARGET" =~ ^refs/pull/([0-9]+)/head$ ]] || [[ "$TARGET" =~ ^pull/([0-9]+)/head$ ]]; then
+  PR_NUMBER="${BASH_REMATCH[1]}"
+fi
+
 SUBPATH="${INPUT_SUBPATH:-}"
 if [ -z "$SUBPATH" ]; then
   # Default subpath: 'prerelease' for release-please / publish flows; derive 'pr-<N>' for pull/<N>/head
-  if [[ "$TARGET" =~ ^refs/pull/([0-9]+)/head$ ]] || [[ "$TARGET" =~ ^pull/([0-9]+)/head$ ]]; then
-    SUBPATH="pr-${BASH_REMATCH[1]}"
+  if [ -n "$PR_NUMBER" ]; then
+    SUBPATH="pr-${PR_NUMBER}"
   else
     SUBPATH="prerelease"
   fi
@@ -52,11 +57,12 @@ if ! [[ "$SUBPATH" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || [ "$SUBPATH" = "master" ]; the
   exit 1
 fi
 
-echo "Resolved target_ref=${TARGET}, subpath=${SUBPATH}"
+echo "Resolved target_ref=${TARGET}, subpath=${SUBPATH}, pr_number=${PR_NUMBER}"
 
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
   {
     echo "target_ref=${TARGET}"
     echo "subpath=${SUBPATH}"
+    echo "pr_number=${PR_NUMBER}"
   } >> "$GITHUB_OUTPUT"
 fi
