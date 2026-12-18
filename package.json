@@ -47,7 +47,7 @@
     "@angular/material": "^22.3.4",
     "@angular/platform-browser": "^22.3.4",
     "@angular/router": "^22.3.4",
-    "@types/jasmine": "~5.1.0",
+    "@types/jasmine": "~7.0.0",
     "@types/node": "^22.19.21",
     "angular-eslint": "22.8.0",
     "eslint": "^9.20.0",
