@@ -1,0 +1,36 @@
+# GitHub Actions Helper Scripts (`.github/scripts/`)
+
+This directory holds the shell and Node.js scripts used by `.github/workflows/*.yml`. Keeping non-trivial logic out of YAML keeps workflows readable, testable (`bash -n`, `node --check`), and auditable.
+
+## Security & Trust Model
+
+**Only maintainers are trusted.** Pull requests from external forks are treated as untrusted code:
+
+1. **Zero secrets in jobs that execute PR code**:
+   - `ci.yml` (`build-and-test`, `e2e-example`) and `compat-matrix.yml` run on `pull_request` with `contents: read` and zero secrets.
+   - `pr-title.yml` uses `pull_request_target` with `pull-requests: read` only and **never** checks out PR code or executes any repo script.
+   - `release.yml` runs only on `push` to `master` and maintainer-triggered `workflow_dispatch`.
+2. **Job-level isolation in `release.yml`**:
+   - If a maintainer triggers a `workflow_dispatch` preview for a community PR (`ref: pull/<N>/head`), the untrusted code is built **only** inside `build-candidate` and `build-main-preview` (separate VMs with `contents: read` and **no secrets**).
+   - Privileged jobs (`preview-and-e2e`, `publish-npm`, `sync-example-repo`) run on fresh VMs that check out `.github/scripts/` **strictly from `master`** (`ref: master`), so untrusted PR edits to `.github/scripts/` can never run with `EXAMPLE_REPO_TOKEN`, `pull-requests: write`, or `id-token: write`.
+3. **No shell interpolation of untrusted inputs**:
+   - Workflows pass values exclusively through `env:` variables (never inline `${{ ... }}` inside `run:`), and scripts validate refs, subpaths, PR numbers, dist-tags, and semver strings against strict allowlists before use.
+
+## Script Reference
+
+| Script | Used By | Purpose |
+|---|---|---|
+| `pack-library.sh` | `ci.yml`, `compat-matrix.yml`, `release.yml` | Runs `npm run build-lib`, packs `dist-lib/` into a `.tgz` tarball, validates semver, and writes `version` + `tgz_path` to `GITHUB_OUTPUT`. |
+| `set-tarball-dep.mjs` | `install-and-build-compat-app.sh` | Rewrites `dependencies["ngx-mat-select-search"]` in a consumer `package.json` to `file:<path-to-tgz>`. |
+| `install-and-build-compat-app.sh` | `compat-matrix.yml` | Installs the candidate `.tgz` into a historical Angular 17–22 `ngx-mat-select-search-example` snapshot and runs its production AOT build. |
+| `static-server.mjs` | `serve-and-run-e2e.sh` | Zero-dependency localhost (`127.0.0.1`) static file server for serving a built Angular `dist/` bundle during E2E runs. |
+| `serve-and-run-e2e.sh` | `compat-matrix.yml` | Starts `static-server.mjs`, waits for it to accept connections, and executes `ngx-mat-select-search-example`'s Playwright E2E suite against it. |
+| `install-tarball-and-e2e.sh` | `ci.yml`, `release.yml` (fallback) | Installs dependencies + candidate `.tgz` in `ngx-mat-select-search-example`, builds it, installs Playwright Chromium, and runs local E2E. |
+| `parse-release-pr.mjs` | `release.yml` | Parses `release-please`'s JSON `pr` output into validated `pr_branch`, `pr_number`, and `pr_version` step outputs. |
+| `resolve-release-target.sh` | `release.yml` | Resolves and validates `target_ref` and `subpath` (auto-deriving `pr-<N>` for `pull/<N>/head` or defaulting to `prerelease`, never allowing `master`). |
+| `build-main-preview-pages.sh` | `release.yml` | Builds the live `master` demo at `/` and the candidate ref demo at `/<subpath>/` into a combined atomic GitHub Pages artifact. |
+| `dispatch-example-preview.sh` | `release.yml` | Dispatches `preview-and-e2e.yml` on `ngx-mat-select-search-example` with `EXAMPLE_REPO_TOKEN`, polls until completion, and outputs preview + run URLs. |
+| `comment-release-pr.sh` | `release.yml` | Posts the verification summary (preview URLs + E2E run link) on the active Release PR. |
+| `verify-npm-oidc-version.mjs` | `publish-npm.sh` | Asserts `npm >= 11.5.1`, the minimum CLI version required for npm OIDC Trusted Publishing. |
+| `publish-npm.sh` | `release.yml` | Verifies npm CLI version and tarball `name`/`version` metadata, then runs `npm publish <tgz> --provenance --access public`. |
+| `dispatch-example-sync.sh` | `release.yml` | Dispatches `sync-package.yml` on `ngx-mat-select-search-example` after publish to open an automated PR updating StackBlitz. |
