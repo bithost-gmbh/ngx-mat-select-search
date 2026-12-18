@@ -1,5 +1,12 @@
 # Changelog
 
+## [9.1.0](https://github.com/bithost-gmbh/ngx-mat-select-search/compare/9.0.0...9.1.0) (2026-12-18)
+
+
+### Features
+
+* upgrade repository and build toolchain to Angular 22.3.x ([#657](https://github.com/bithost-gmbh/ngx-mat-select-search/issues/657)) ([5db963d](https://github.com/bithost-gmbh/ngx-mat-select-search/commit/5db963d854933b219ed8fc2e628ddfd57ab12061))
+
 ## 9.0.0
 * Upgrade: Upgrade project to Angular 20
   [#608](https://github.com/bithost-gmbh/ngx-mat-select-search/pull/608)
