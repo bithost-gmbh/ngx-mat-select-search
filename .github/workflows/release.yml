@@ -104,6 +104,7 @@ jobs:
           ref: master
           sparse-checkout: .github/scripts
           path: scripts-repo
+          persist-credentials: false
 
       - name: Run release-please
         id: release
@@ -141,6 +142,7 @@ jobs:
           ref: master
           sparse-checkout: .github/scripts
           path: scripts-repo
+          persist-credentials: false
 
       - name: Resolve target ref and preview subpath
         id: resolve
@@ -156,8 +158,8 @@ jobs:
           GITHUB_REF_NAME: ${{ github.ref_name }}
         run: bash scripts-repo/.github/scripts/resolve-release-target.sh
 
-  # 3. Isolated untrusted build VM (read-only token, ZERO secrets): lints, tests,
-  #    and packs the candidate .tgz tarball from `target_ref`.
+  # 3. Isolated untrusted build VM (read-only token, ZERO secrets, no master cache):
+  #    lints, tests, and packs the candidate .tgz tarball from `target_ref`.
   build-candidate:
     name: Build, Test & Pack Candidate Library
     needs: resolve-target
@@ -172,6 +174,7 @@ jobs:
         with:
           ref: ${{ needs.resolve-target.outputs.target_ref }}
           path: candidate
+          persist-credentials: false
 
       - name: Checkout trusted scripts from master
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -179,13 +182,14 @@ jobs:
           ref: master
           sparse-checkout: .github/scripts
           path: scripts-repo
+          persist-credentials: false
 
+      # Deliberately omits `cache: npm` so untrusted PR previews run on branch `master`
+      # cannot write into the `refs/heads/master` Actions cache scope.
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.x"
-          cache: npm
-          cache-dependency-path: candidate/package-lock.json
 
       - name: Install dependencies, lint, unit test, and pack library
         id: pack
@@ -206,12 +210,49 @@ jobs:
           path: artifacts/*.tgz
           retention-days: 14
 
-  # 4a. Optional main-repo demo preview build (isolated VM, ZERO secrets):
-  #     builds `/` from `master` + `/<subpath>/` from `target_ref` into one atomic artifact.
-  build-main-preview:
-    name: Build Main Demo Preview
+  # 4a. Isolated untrusted VM (ZERO secrets, no master cache): builds ONLY the
+  #     candidate demo app under /ngx-mat-select-search/<subpath>/ and uploads
+  #     static dist/browser files. Cannot touch the live `/` master build.
+  build-candidate-demo:
+    name: Build Candidate Demo
     needs: resolve-target
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'preview' && inputs.deploy_main_demo
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout candidate ref for preview
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve-target.outputs.target_ref }}
+          path: candidate-app
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.x"
+
+      - name: Build candidate demo bundle
+        working-directory: candidate-app
+        env:
+          SUBPATH: ${{ needs.resolve-target.outputs.subpath }}
+        run: |
+          npm ci
+          npm run build -- --progress=false --base-href="/ngx-mat-select-search/${SUBPATH}/"
+
+      - name: Upload candidate demo static bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-demo-dist
+          path: candidate-app/dist/browser
+          retention-days: 1
+
+  # 4b. Clean trusted VM: builds `/` from `master` and copies pre-built static files
+  #     from `candidate-demo-dist` into `/<subpath>/` without running candidate code.
+  assemble-main-preview:
+    name: Assemble Main Demo Preview
+    needs: [resolve-target, build-candidate-demo]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -221,22 +262,25 @@ jobs:
         with:
           ref: master
           path: master-app
+          persist-credentials: false
 
-      - name: Checkout candidate ref for preview
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download candidate demo static bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          ref: ${{ needs.resolve-target.outputs.target_ref }}
-          path: candidate-app
+          name: candidate-demo-dist
+          path: candidate-dist
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.x"
+          cache: npm
+          cache-dependency-path: master-app/package-lock.json
 
-      - name: Build combined GitHub Pages site (root=/ and preview=/<subpath>/)
+      - name: Assemble combined GitHub Pages site (root=/ and preview=/<subpath>/)
         env:
           MASTER_DIR: ${{ github.workspace }}/master-app
-          CANDIDATE_DIR: ${{ github.workspace }}/candidate-app
+          CANDIDATE_DIST_DIR: ${{ github.workspace }}/candidate-dist
           SUBPATH: ${{ needs.resolve-target.outputs.subpath }}
           OUT_DIR: ${{ github.workspace }}/pages-site
         run: bash master-app/.github/scripts/build-main-preview-pages.sh
@@ -246,10 +290,10 @@ jobs:
         with:
           path: pages-site
 
-  # 4b. Deploys the static main-repo preview artifact to GitHub Pages (executes zero repo code).
+  # 4c. Deploys the static main-repo preview artifact to GitHub Pages (executes zero repo code).
   deploy-main-preview:
     name: Deploy Main Demo Preview
-    needs: [resolve-target, build-main-preview]
+    needs: [resolve-target, assemble-main-preview]
     runs-on: ubuntu-latest
     permissions:
       pages: write
@@ -293,6 +337,7 @@ jobs:
           ref: master
           sparse-checkout: .github/scripts
           path: scripts-repo
+          persist-credentials: false
 
       - name: Deploy online preview & run Playwright E2E in example repo
         id: online-preview
@@ -311,6 +356,7 @@ jobs:
           repository: bithost-gmbh/ngx-mat-select-search-example
           ref: master
           path: example
+          persist-credentials: false
 
       - name: Download release package artifact (local E2E fallback)
         if: steps.online-preview.outputs.online_deployed != 'true'
@@ -375,6 +421,7 @@ jobs:
           ref: master
           sparse-checkout: .github/scripts
           path: scripts-repo
+          persist-credentials: false
 
       # IMPORTANT: Do NOT set `registry-url` here; actions/setup-node would write a
       # placeholder NODE_AUTH_TOKEN into .npmrc that interferes with npm OIDC auth.
@@ -414,6 +461,7 @@ jobs:
             .github/scripts
             package.json
           path: scripts-repo
+          persist-credentials: false
 
       - name: Trigger sync-package workflow in ngx-mat-select-search-example
         env:

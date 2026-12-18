@@ -25,7 +25,8 @@ jobs:
     name: Close Failing Dependabot PR
     if: |
       github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.conclusion == 'failure'
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout trusted scripts from master
@@ -34,6 +35,7 @@ jobs:
           ref: master
           sparse-checkout: .github/scripts
           path: scripts-repo
+          persist-credentials: false
 
       - name: Close PR if authored by dependabot[bot]
         env:

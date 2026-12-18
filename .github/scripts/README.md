@@ -11,7 +11,8 @@ This directory holds the shell and Node.js scripts used by `.github/workflows/*.
    - `pr-title.yml` uses `pull_request` with `pull-requests: read` only and **never** checks out PR code or executes any repo script.
    - `release.yml` runs only on `push` to `master` and maintainer-triggered `workflow_dispatch`.
 2. **Job-level isolation in `release.yml`**:
-   - If a maintainer triggers a `workflow_dispatch` preview for a community PR (`ref: pull/<N>/head`), the untrusted code is built **only** inside `build-candidate` and `build-main-preview` (separate VMs with `contents: read` and **no secrets**).
+   - If a maintainer triggers a `workflow_dispatch` preview for a community PR (`ref: pull/<N>/head`), the untrusted code is built **only** inside `build-candidate` and `build-candidate-demo` (separate VMs with `contents: read`, **no secrets**, `persist-credentials: false`, and **no `master` Actions cache**).
+   - `assemble-main-preview` builds the live `/` `master` demo on a fresh VM and copies only verified static files (zero symlinks) from `candidate-demo-dist` into `/<subpath>/` without running any PR code.
    - Privileged jobs (`preview-and-e2e`, `publish-npm`, `sync-example-repo`) run on fresh VMs that check out `.github/scripts/` **strictly from `master`** (`ref: master`), so untrusted PR edits to `.github/scripts/` can never run with `EXAMPLE_REPO_TOKEN`, `pull-requests: write`, or `id-token: write`.
 3. **No shell interpolation of untrusted inputs**:
    - Workflows pass values exclusively through `env:` variables (never inline `${{ ... }}` inside `run:`), and scripts validate refs, subpaths, PR numbers, dist-tags, and semver strings against strict allowlists before use.
@@ -28,7 +29,7 @@ This directory holds the shell and Node.js scripts used by `.github/workflows/*.
 | `install-tarball-and-e2e.sh` | `ci.yml`, `release.yml` (fallback) | Installs dependencies + candidate `.tgz` in `ngx-mat-select-search-example`, builds it, installs Playwright Chromium, and runs local E2E. |
 | `parse-release-pr.mjs` | `release.yml` | Parses `release-please`'s JSON `pr` output into validated `pr_branch`, `pr_number`, and `pr_version` step outputs. |
 | `resolve-release-target.sh` | `release.yml` | Resolves and validates `target_ref` and `subpath` (auto-deriving `pr-<N>` for `pull/<N>/head` or defaulting to `prerelease`, never allowing `master`). |
-| `build-main-preview-pages.sh` | `release.yml` | Builds the live `master` demo at `/` and the candidate ref demo at `/<subpath>/` into a combined atomic GitHub Pages artifact. |
+| `build-main-preview-pages.sh` | `release.yml` | Builds the live `master` demo at `/` on a clean VM and copies pre-built static candidate files (rejecting symlinks) into `/<subpath>/` into an atomic Pages artifact. |
 | `dispatch-example-preview.sh` | `release.yml` | Dispatches `preview-and-e2e.yml` on `ngx-mat-select-search-example` with `EXAMPLE_REPO_TOKEN`, polls until completion, and outputs preview + run URLs. |
 | `comment-release-pr.sh` | `release.yml` | Posts the verification summary (preview URLs + E2E run link) on the active Release PR. |
 | `verify-npm-oidc-version.mjs` | `publish-npm.sh` | Asserts `npm >= 11.15.0`, the minimum CLI version required for `npm stage publish` with OIDC Trusted Publishing. |
