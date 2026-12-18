@@ -106,10 +106,14 @@ jobs:
           path: scripts-repo
           persist-credentials: false
 
+      # Optional RELEASE_PLEASE_TOKEN (repo-scoped fine-grained PAT with Contents + PRs R/W)
+      # lets Release PRs trigger CI workflows automatically without close/reopen; falls back
+      # to GITHUB_TOKEN when unset.
       - name: Run release-please
         id: release
         uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
         with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 

@@ -1,0 +1,240 @@
+# Maintainer-triggered live PR demo preview via `/preview` comment directly on any PR.
+#
+# Usage (maintainers with write/maintain/admin access):
+#   - Comment `/preview` on a PR -> builds & deploys the main demo app to
+#     https://bithost-gmbh.github.io/ngx-mat-select-search/pr-<N>/ and replies
+#     with the clickable link directly on the PR.
+#   - Comment `/preview --with-example` on a PR -> also builds the candidate
+#     tarball into ngx-mat-select-search-example at /pr-<N>/ with live Playwright E2E.
+#
+# Security & job-isolation model (only maintainers are trusted):
+# - Triggered by `issue_comment` (runs workflow code strictly from `master`,
+#   never uses `pull_request_target`).
+# - `authorize` verifies the commenter has `admin`, `maintain`, or `write`
+#   collaborator permission via GitHub API and pins the PR's exact `head.sha`.
+# - `build-candidate-demo` runs in an isolated VM (`contents: read`, ZERO secrets,
+#   `persist-credentials: false`, NO `master` Actions cache), checks out
+#   `refs/pull/<N>/head`, asserts `git rev-parse HEAD == target_sha` BEFORE
+#   running `npm ci` (prevents TOCTOU force-push attacks), and uploads static
+#   `dist/browser` files only.
+# - `assemble-main-preview` runs on a fresh VM, builds `/` from `master`,
+#   rejects symlinks in the candidate artifact, and copies static files into `/pr-<N>/`.
+# - `deploy-main-preview` executes zero repo code.
+# - `comment-preview` and optional `deploy-example-preview` check out `.github/scripts`
+#   strictly from `master`.
+name: PR Preview (/preview)
+
+on:
+  issue_comment:
+    types:
+      - created
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-preview-pages
+  cancel-in-progress: false
+
+jobs:
+  authorize:
+    name: Authorize /preview Request
+    if: github.event.issue.pull_request && startsWith(github.event.comment.body, '/preview')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      authorized: ${{ steps.verify.outputs.authorized }}
+      pr_number: ${{ steps.verify.outputs.pr_number }}
+      target_ref: ${{ steps.verify.outputs.target_ref }}
+      target_sha: ${{ steps.verify.outputs.target_sha }}
+      subpath: ${{ steps.verify.outputs.subpath }}
+      deploy_example: ${{ steps.verify.outputs.deploy_example }}
+    steps:
+      - name: Checkout trusted scripts from master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          sparse-checkout: .github/scripts
+          path: scripts-repo
+          persist-credentials: false
+
+      - name: Verify maintainer permission and pin PR head SHA
+        id: verify
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+          COMMENT_USER: ${{ github.event.comment.user.login }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: node scripts-repo/.github/scripts/verify-preview-comment.mjs
+
+  # Isolated untrusted VM: zero secrets, no master cache, TOCTOU SHA check before npm ci.
+  build-candidate-demo:
+    name: Build Candidate PR Demo
+    needs: authorize
+    if: needs.authorize.outputs.authorized == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout PR head ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.authorize.outputs.target_ref }}
+          path: candidate-app
+          persist-credentials: false
+
+      - name: Verify checked-out commit matches authorized SHA
+        working-directory: candidate-app
+        env:
+          EXPECTED_SHA: ${{ needs.authorize.outputs.target_sha }}
+        run: |
+          ACTUAL_SHA="$(git rev-parse HEAD)"
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::PR head changed after /preview was authorized (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA})"
+            exit 1
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.x"
+
+      - name: Build candidate demo bundle
+        working-directory: candidate-app
+        env:
+          SUBPATH: ${{ needs.authorize.outputs.subpath }}
+        run: |
+          npm ci
+          npm run build -- --progress=false --base-href="/ngx-mat-select-search/${SUBPATH}/"
+
+      - name: Upload candidate demo static bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-preview-candidate-dist
+          path: candidate-app/dist/browser
+          retention-days: 1
+
+  # Clean trusted VM: builds live `/` from master and copies verified static files into `/pr-<N>/`.
+  assemble-main-preview:
+    name: Assemble Main Demo Preview
+    needs: [authorize, build-candidate-demo]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout master (preserves live root demo and provides trusted scripts)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          path: master-app
+          persist-credentials: false
+
+      - name: Download candidate demo static bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pr-preview-candidate-dist
+          path: candidate-dist
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.x"
+          cache: npm
+          cache-dependency-path: master-app/package-lock.json
+
+      - name: Assemble combined GitHub Pages site (root=/ and preview=/pr-<N>/)
+        env:
+          MASTER_DIR: ${{ github.workspace }}/master-app
+          CANDIDATE_DIST_DIR: ${{ github.workspace }}/candidate-dist
+          SUBPATH: ${{ needs.authorize.outputs.subpath }}
+          OUT_DIR: ${{ github.workspace }}/pages-site
+        run: bash master-app/.github/scripts/build-main-preview-pages.sh
+
+      - name: Upload GitHub Pages preview artifact
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: pages-site
+
+  # Deploys static artifact to GitHub Pages (executes zero repo code).
+  deploy-main-preview:
+    name: Deploy Main Demo Preview
+    needs: [authorize, assemble-main-preview]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: https://bithost-gmbh.github.io/ngx-mat-select-search/${{ needs.authorize.outputs.subpath }}/
+    outputs:
+      preview_url: https://bithost-gmbh.github.io/ngx-mat-select-search/${{ needs.authorize.outputs.subpath }}/
+    steps:
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Deploy to GitHub Pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  # Optional: only when maintainer commented `/preview --with-example`.
+  deploy-example-preview:
+    name: Deploy Example App Preview & E2E
+    needs: authorize
+    if: needs.authorize.outputs.authorized == 'true' && needs.authorize.outputs.deploy_example == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      preview_url: ${{ steps.online-preview.outputs.preview_url }}
+      run_url: ${{ steps.online-preview.outputs.run_url }}
+    steps:
+      - name: Checkout trusted scripts from master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          sparse-checkout: .github/scripts
+          path: scripts-repo
+          persist-credentials: false
+
+      - name: Deploy online example preview & run Playwright E2E
+        id: online-preview
+        env:
+          EXAMPLE_REPO_TOKEN: ${{ secrets.EXAMPLE_REPO_TOKEN }}
+          LIB_REF: ${{ needs.authorize.outputs.target_ref }}
+          SUBPATH: ${{ needs.authorize.outputs.subpath }}
+        run: bash scripts-repo/.github/scripts/dispatch-example-preview.sh
+
+  # Posts the clickable preview URL(s) directly onto the PR conversation.
+  comment-preview:
+    name: Comment Preview Link on PR
+    needs: [authorize, deploy-main-preview, deploy-example-preview]
+    if: |
+      always() &&
+      needs.authorize.outputs.authorized == 'true' &&
+      needs.deploy-main-preview.result == 'success' &&
+      (needs.deploy-example-preview.result == 'success' || needs.deploy-example-preview.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout trusted scripts from master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          sparse-checkout: .github/scripts
+          path: scripts-repo
+          persist-credentials: false
+
+      - name: Post preview link comment on PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ needs.authorize.outputs.pr_number }}
+          TARGET_SHA: ${{ needs.authorize.outputs.target_sha }}
+          MAIN_PREVIEW_URL: ${{ needs.deploy-main-preview.outputs.preview_url }}
+          EXAMPLE_PREVIEW_URL: ${{ needs.deploy-example-preview.outputs.preview_url }}
+          EXAMPLE_RUN_URL: ${{ needs.deploy-example-preview.outputs.run_url }}
+        run: bash scripts-repo/.github/scripts/comment-pr-preview.sh
