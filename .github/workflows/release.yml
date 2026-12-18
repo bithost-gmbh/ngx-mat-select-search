@@ -170,6 +170,7 @@ jobs:
             --ref master \
             -f lib_ref="$LIB_REF" \
             -f expected_version="$EXPECTED_VERSION" \
+            -f subpath=prerelease \
             -f deploy_pages=true
 
           # Find the newly dispatched workflow run
@@ -189,7 +190,7 @@ jobs:
           fi
 
           RUN_URL="https://github.com/$EXAMPLE_REPO/actions/runs/$RUN_ID"
-          PREVIEW_URL="https://bithost-gmbh.github.io/ngx-mat-select-search-example/"
+          PREVIEW_URL="https://bithost-gmbh.github.io/ngx-mat-select-search-example/prerelease/"
           echo "Triggered preview run: $RUN_URL"
           echo "run_url=$RUN_URL" >> "$GITHUB_OUTPUT"
           echo "preview_url=$PREVIEW_URL" >> "$GITHUB_OUTPUT"

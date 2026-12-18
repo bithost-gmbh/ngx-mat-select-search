@@ -9,7 +9,7 @@ Guidance for AI coding agents and maintainers working in `bithost-gmbh/ngx-mat-s
   - Version constant: `MatSelectSearchVersion` in `src/app/mat-select-search/ngx-mat-select-search.module.ts`. Keep the trailing `// x-release-please-version` comment intact so `release-please` updates it automatically.
 - **In-repo demo app**: `src/app/examples/` and `src/app/app.component.*` (deployed to `https://bithost-gmbh.github.io/ngx-mat-select-search/` on every push to `master`).
 - **Companion example & E2E repo**: `bithost-gmbh/ngx-mat-select-search-example`
-  - Hosts the standalone StackBlitz demo (`https://stackblitz.com/github/bithost-gmbh/ngx-mat-select-search-example`), the online pre-release GitHub Pages preview (`https://bithost-gmbh.github.io/ngx-mat-select-search-example/`), the Playwright E2E suite (`e2e/select-search.spec.ts`), and historical git snapshots used for Angular backwards-compatibility testing.
+  - Hosts the standalone StackBlitz demo (`https://stackblitz.com/github/bithost-gmbh/ngx-mat-select-search-example`), the stable GitHub Pages site (`https://bithost-gmbh.github.io/ngx-mat-select-search-example/master/`), the online pre-release preview (`https://bithost-gmbh.github.io/ngx-mat-select-search-example/prerelease/`), the Playwright E2E suite (`e2e/select-search.spec.ts`), and historical git snapshots used for Angular backwards-compatibility testing.
 
 ## Local Development & Verification Commands
 
@@ -43,7 +43,7 @@ Releases run entirely in GitHub Actions — **do not run `npm publish` from a lo
    - Tags use bare semver without a `v` prefix (`include-v-in-tag: false`, matching historical tags like `9.0.0`).
 2. **Pre-Release Tarball Verification, Online Preview & Playwright E2E**
    - Whenever `release-please` creates/updates the Release PR (or cuts a release), the `preview-and-e2e` job runs lint, unit tests, `npm run build-lib`, and `npm pack`, then triggers `bithost-gmbh/ngx-mat-select-search-example`'s `preview-and-e2e.yml` workflow (when `EXAMPLE_REPO_TOKEN` is configured).
-   - That workflow installs the candidate `.tgz`, deploys it online to `https://bithost-gmbh.github.io/ngx-mat-select-search-example/`, waits for the live deployment's `build-info.json` stamp, and runs the full Playwright E2E suite against the live URL.
+   - That workflow installs the candidate `.tgz`, deploys it online to `https://bithost-gmbh.github.io/ngx-mat-select-search-example/prerelease/` (while keeping `/master/` intact), waits for `prerelease/build-info.json` propagation, and runs the full Playwright E2E suite against the live `/prerelease/` URL.
    - A comment with the live preview URL and E2E run link is posted directly on the Release PR so the maintainer can manually inspect it before merging.
    - If `EXAMPLE_REPO_TOKEN` is not set, `preview-and-e2e` falls back to running Playwright E2E locally against a fresh checkout of `ngx-mat-select-search-example`.
 3. **Approval-Gated Publish via npm Trusted Publishing (OIDC)**
