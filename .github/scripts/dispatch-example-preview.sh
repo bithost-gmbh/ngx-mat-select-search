@@ -24,8 +24,14 @@ if [ -z "${EXAMPLE_REPO_TOKEN:-}" ]; then
 fi
 
 LIB_REF="${LIB_REF:?LIB_REF must be set}"
+EXPECTED_SHA="${EXPECTED_SHA:-}"
 EXPECTED_VERSION="${EXPECTED_VERSION:-}"
 SUBPATH="${SUBPATH:-prerelease}"
+
+if [ -n "$EXPECTED_SHA" ] && ! [[ "$EXPECTED_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+  echo "::error::Invalid EXPECTED_SHA '$EXPECTED_SHA'"
+  exit 1
+fi
 
 if ! [[ "$SUBPATH" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || [ "$SUBPATH" = "master" ]; then
   echo "::error::Invalid preview subpath '$SUBPATH'"
@@ -34,12 +40,13 @@ fi
 
 export GH_TOKEN="$EXAMPLE_REPO_TOKEN"
 EXAMPLE_REPO="bithost-gmbh/ngx-mat-select-search-example"
-STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+STARTED_AT="$(date -u -d '5 seconds ago' +%Y-%m-%dT%H:%M:%SZ)"
 
 gh workflow run preview-and-e2e.yml \
   -R "$EXAMPLE_REPO" \
   --ref master \
   -f lib_ref="$LIB_REF" \
+  -f expected_sha="$EXPECTED_SHA" \
   -f expected_version="$EXPECTED_VERSION" \
   -f subpath="$SUBPATH" \
   -f deploy_pages=true

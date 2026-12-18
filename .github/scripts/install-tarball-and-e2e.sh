@@ -18,6 +18,10 @@ if [ -z "$TGZ" ] || [ ! -f "$TGZ" ]; then
   exit 1
 fi
 
+if [ -n "${SCRIPTS_DIR:-}" ] && [ -f "${SCRIPTS_DIR}/verify-tarball-safe.mjs" ]; then
+  TGZ_PATH="$TGZ" EXPECTED_VERSION="${EXPECTED_LIB_VERSION:-}" node "${SCRIPTS_DIR}/verify-tarball-safe.mjs" >/dev/null
+fi
+
 cd "$EXAMPLE_DIR"
 npm ci
 npm install --no-save --ignore-scripts "$TGZ"

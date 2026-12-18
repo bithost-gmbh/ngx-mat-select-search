@@ -161,6 +161,9 @@ jobs:
     name: Deploy Main Demo Preview
     needs: [authorize, assemble-main-preview]
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write
@@ -201,6 +204,7 @@ jobs:
         env:
           EXAMPLE_REPO_TOKEN: ${{ secrets.EXAMPLE_REPO_TOKEN }}
           LIB_REF: ${{ needs.authorize.outputs.target_ref }}
+          EXPECTED_SHA: ${{ needs.authorize.outputs.target_sha }}
           SUBPATH: ${{ needs.authorize.outputs.subpath }}
         run: bash scripts-repo/.github/scripts/dispatch-example-preview.sh
 

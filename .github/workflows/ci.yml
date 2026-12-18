@@ -114,6 +114,7 @@ jobs:
         env:
           EXAMPLE_DIR: ${{ github.workspace }}/example
           TGZ_DIR: ${{ github.workspace }}/candidate-pkg
+          SCRIPTS_DIR: ${{ github.workspace }}/scripts-repo/.github/scripts
         run: bash scripts-repo/.github/scripts/install-tarball-and-e2e.sh
 
       - name: Upload Playwright report on failure
@@ -131,6 +132,9 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     needs: [build-and-test, e2e-example]
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write

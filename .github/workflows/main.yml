@@ -1,21 +1,50 @@
-# Updates the Contributors table in README.md on pushes to `master`.
-# Runs only on `master` (maintainer-merged commits) with minimal `contents: write`.
+# Periodically refreshes the Contributors table in README.md using our local
+# zero-dependency script (.github/scripts/update-contributors-readme.mjs) and
+# opens a normal PR when new contributors appear.
+#
+# Security model:
+# - Replaces third-party `akhilmhdh/contributors-readme-action` (no unverified
+#   external action runs with `contents: write` on pushes to `master`).
+# - Runs monthly on schedule or manual `workflow_dispatch`, and submits changes
+#   through a regular pull request subject to branch protection and CI.
 name: Contributors README
 
 on:
-  push:
-    branches:
-      - master
+  schedule:
+    - cron: "0 6 1 * *"
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  contrib-readme-job:
+  update-contributors:
+    name: Update Contributors in README
     runs-on: ubuntu-latest
-    name: Update contributors in README
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
-      - name: Contribute List
-        uses: akhilmhdh/contributors-readme-action@83ea0b4f1ac928fbfe88b9e8460a932a528eb79f # v2.3.11
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.x"
+
+      - name: Refresh Contributors table in README.md
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node .github/scripts/update-contributors-readme.mjs
+
+      - name: Open Pull Request if README.md changed
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          branch: docs/update-contributors-readme
+          title: "docs: update contributors list in README"
+          commit-message: "docs: update contributors list in README"
+          body: "Automated update of the community contributors table in `README.md`."
+          delete-branch: true
