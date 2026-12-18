@@ -1,0 +1,142 @@
+# Continuous Integration & GitHub Pages demo deployment for ngx-mat-select-search.
+#
+# Security model:
+# - Pull requests run on `pull_request` (NOT `pull_request_target`) with read-only
+#   `contents: read` permissions and zero access to secrets or deployment environments.
+# - GitHub Pages deployment (`deploy-pages`) runs exclusively on pushes to `master`.
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+# Default least-privilege permissions for every job unless explicitly escalated.
+permissions:
+  contents: read
+
+# Cancel superseded runs on PRs, but never cancel a `master` deploy mid-flight.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+jobs:
+  build-and-test:
+    name: Lint, Unit Tests, and Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Node 24.x is supported by Angular 21+ and matches our release/OIDC runtime.
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.x"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        env:
+          CHROME_BIN: google-chrome
+        run: npm run test.ci
+
+      - name: Build demo app
+        run: npm run build.ci
+
+      # Builds the partial-Ivy package into dist-lib/ and packs a consumer-ready .tgz.
+      - name: Build and pack library
+        env:
+          OUTPUT_DIR: ${{ github.workspace }}/artifacts
+        run: bash .github/scripts/pack-library.sh
+
+      - name: Upload packed npm tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ngx-mat-select-search-package
+          path: artifacts/*.tgz
+          retention-days: 7
+
+      # Only upload the demo site artifact on pushes to `master` (consumed by deploy-pages).
+      - name: Upload demo site build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: dist/browser
+
+  # Installs the freshly packed .tgz into the standalone example app and runs its
+  # Playwright E2E suite locally so packaging regressions are caught on every PR.
+  e2e-example:
+    name: E2E Test in Example App
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout example repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bithost-gmbh/ngx-mat-select-search-example
+          ref: master
+          path: example
+
+      - name: Checkout CI helper scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          path: scripts-repo
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.x"
+          cache: npm
+          cache-dependency-path: example/package-lock.json
+
+      - name: Download packed npm tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ngx-mat-select-search-package
+          path: candidate-pkg
+
+      - name: Install candidate tarball, build example app, and run Playwright E2E
+        env:
+          EXAMPLE_DIR: ${{ github.workspace }}/example
+          TGZ_DIR: ${{ github.workspace }}/candidate-pkg
+        run: bash scripts-repo/.github/scripts/install-tarball-and-e2e.sh
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-ci
+          path: example/playwright-report
+          retention-days: 7
+
+  # Publishes the in-repo demo app to https://bithost-gmbh.github.io/ngx-mat-select-search/
+  # after both unit tests and example-app E2E tests pass on `master`.
+  deploy-pages:
+    name: Deploy Demo to GitHub Pages
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: [build-and-test, e2e-example]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

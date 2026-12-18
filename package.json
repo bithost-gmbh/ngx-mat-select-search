@@ -9,7 +9,7 @@
     "build": "ng build --configuration production",
     "build.ci": "npm run build -- --progress=false --base-href=/ngx-mat-select-search/",
     "test": "ng test --watch=false",
-    "test.ci": "npm run test -- --progress=false --watch=false",
+    "test.ci": "npm run test -- --progress=false --watch=false --browsers=ChromeHeadless",
     "lint": "ng lint",
     "build-lib": "ng-packagr -p ng-package.json"
   },
