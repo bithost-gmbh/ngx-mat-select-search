@@ -4,7 +4,7 @@
 [![npm version](https://img.shields.io/npm/v/ngx-mat-select-search.svg?style=flat-square)](https://www.npmjs.com/package/ngx-mat-select-search)
 [![npm downloads total](https://img.shields.io/npm/dt/ngx-mat-select-search.svg?style=flat-square)](https://www.npmjs.com/package/ngx-mat-select-search)
 [![npm downloads monthly](https://img.shields.io/npm/dm/ngx-mat-select-search.svg?style=flat-square)](https://www.npmjs.com/package/ngx-mat-select-search)
-[![CircleCI](https://circleci.com/gh/bithost-gmbh/ngx-mat-select-search.svg?style=svg)](https://circleci.com/gh/bithost-gmbh/ngx-mat-select-search)
+[![CI](https://github.com/bithost-gmbh/ngx-mat-select-search/actions/workflows/ci.yml/badge.svg)](https://github.com/bithost-gmbh/ngx-mat-select-search/actions/workflows/ci.yml)
 [![Donate](https://img.shields.io/badge/Donate-PayPal-yellow.svg?style=flat-square)](https://www.paypal.com/cgi-bin/webscr?cmd=_s-xclick&hosted_button_id=NAX558HVGAX8Q)
 
 ## What does it do?
@@ -654,10 +654,16 @@ Run `ng serve` for a dev server. Navigate to `http://localhost:4200/`. The app w
 Run `ng build` to build the project. The build artifacts will be stored in the `dist/` directory. Use the `-prod` flag for a production build.
 
 ### Library Build / NPM Package
-Run `npm run build-lib` to build the library and generate an NPM package. 
-The build artifacts will be stored in the `dist-lib/` folder.
+Run `npm run build-lib` to build the library and generate an NPM package in `dist-lib/`.
 
-To release, run `cd dist-lib/ && npm publish`.
+### Release Process
+Releases are automated via GitHub Actions (`.github/workflows/release.yml`) and `release-please`:
+1. Pull request titles follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `feat!:`, etc.).
+2. `release-please` maintains a Release PR that updates `CHANGELOG.md`, `package.json`, `package-lock.json`, and `MatSelectSearchVersion`.
+3. The candidate tarball is automatically built into `ngx-mat-select-search-example`, deployed as an online GitHub Pages preview, and verified with Playwright E2E tests.
+4. Merging the Release PR creates the GitHub Release and triggers an approval-gated npm publish via OIDC Trusted Publishing (`--provenance`), followed by an automatic sync PR in `ngx-mat-select-search-example`.
+
+See [AGENTS.md](AGENTS.md) for the full contributor, compatibility testing, and release setup guide.
 
 ### Running unit tests
 

@@ -1,0 +1,132 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+jobs:
+  build-and-test:
+    name: Lint, Unit Tests, and Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.x"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        env:
+          CHROME_BIN: google-chrome
+        run: npm run test.ci
+
+      - name: Build demo app
+        run: npm run build.ci
+
+      - name: Build and pack library
+        run: |
+          npm run build-lib
+          mkdir -p artifacts
+          (cd dist-lib && npm pack --pack-destination "$GITHUB_WORKSPACE/artifacts")
+          ls -la artifacts/
+
+      - name: Upload packed npm tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ngx-mat-select-search-package
+          path: artifacts/*.tgz
+          retention-days: 7
+
+      - name: Upload demo site build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: dist/browser
+
+  e2e-example:
+    name: E2E Test in Example App
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout example repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bithost-gmbh/ngx-mat-select-search-example
+          ref: master
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.x"
+          cache: npm
+
+      - name: Download packed npm tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ngx-mat-select-search-package
+          path: candidate-pkg
+
+      - name: Install dependencies and candidate tarball
+        run: |
+          npm ci
+          TGZ="$(ls "$PWD"/candidate-pkg/*.tgz | head -n 1)"
+          npm install --no-save "$TGZ"
+
+      - name: Build example app
+        run: npm run build
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E tests
+        env:
+          E2E_SERVE_DIST: "1"
+        run: npm run e2e
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-ci
+          path: playwright-report
+          retention-days: 7
+
+  deploy-pages:
+    name: Deploy Demo to GitHub Pages
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: [build-and-test, e2e-example]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
