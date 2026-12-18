@@ -40,7 +40,13 @@ const prsJson = execFileSync(
 
 const prs = JSON.parse(prsJson);
 const dependabotPrs = prs.filter(
-  (pr) => pr.state === 'open' && pr.user && pr.user.login === 'dependabot[bot]'
+  (pr) =>
+    pr.state === 'open' &&
+    pr.user &&
+    pr.user.login === 'dependabot[bot]' &&
+    pr.head &&
+    pr.head.repo &&
+    pr.head.repo.full_name === repo
 );
 
 if (dependabotPrs.length === 0) {

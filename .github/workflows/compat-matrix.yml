@@ -36,6 +36,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -98,6 +100,7 @@ jobs:
           repository: bithost-gmbh/ngx-mat-select-search-example
           ref: ${{ matrix.example_ref }}
           path: example-app
+          persist-credentials: false
 
       # Always use the latest Playwright E2E suite from example `master` so all
       # Angular versions are verified against the exact same behavioral assertions.
@@ -107,12 +110,14 @@ jobs:
           repository: bithost-gmbh/ngx-mat-select-search-example
           ref: master
           path: e2e-runner
+          persist-credentials: false
 
       - name: Checkout CI helper scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: .github/scripts
           path: scripts-repo
+          persist-credentials: false
 
       - name: Download candidate tarball
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

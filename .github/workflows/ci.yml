@@ -31,6 +31,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Node 24.x is supported by Angular 21+ and matches our release/OIDC runtime.
       - name: Setup Node.js
@@ -86,12 +88,14 @@ jobs:
           repository: bithost-gmbh/ngx-mat-select-search-example
           ref: master
           path: example
+          persist-credentials: false
 
       - name: Checkout CI helper scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: .github/scripts
           path: scripts-repo
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
