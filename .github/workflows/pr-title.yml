@@ -2,13 +2,13 @@
 # produce clean, accurate CHANGELOG.md entries via release-please.
 #
 # Security model:
-# - Uses `pull_request_target` only so forked PR titles can be inspected cleanly,
-#   with read-only `pull-requests: read` permission.
-# - NEVER checks out PR code and NEVER executes repository scripts or uses secrets.
+# - Uses `pull_request` (recommended since GitHub blocks `pull_request_target` by
+#   default on public repos as of Dec 2026) with read-only `pull-requests: read`.
+# - Never checks out PR code, never executes repository scripts, and uses zero secrets.
 name: PR Title Lint
 
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - edited

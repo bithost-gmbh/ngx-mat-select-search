@@ -8,7 +8,7 @@ This directory holds the shell and Node.js scripts used by `.github/workflows/*.
 
 1. **Zero secrets in jobs that execute PR code**:
    - `ci.yml` (`build-and-test`, `e2e-example`) and `compat-matrix.yml` run on `pull_request` with `contents: read` and zero secrets.
-   - `pr-title.yml` uses `pull_request_target` with `pull-requests: read` only and **never** checks out PR code or executes any repo script.
+   - `pr-title.yml` uses `pull_request` with `pull-requests: read` only and **never** checks out PR code or executes any repo script.
    - `release.yml` runs only on `push` to `master` and maintainer-triggered `workflow_dispatch`.
 2. **Job-level isolation in `release.yml`**:
    - If a maintainer triggers a `workflow_dispatch` preview for a community PR (`ref: pull/<N>/head`), the untrusted code is built **only** inside `build-candidate` and `build-main-preview` (separate VMs with `contents: read` and **no secrets**).
@@ -31,6 +31,7 @@ This directory holds the shell and Node.js scripts used by `.github/workflows/*.
 | `build-main-preview-pages.sh` | `release.yml` | Builds the live `master` demo at `/` and the candidate ref demo at `/<subpath>/` into a combined atomic GitHub Pages artifact. |
 | `dispatch-example-preview.sh` | `release.yml` | Dispatches `preview-and-e2e.yml` on `ngx-mat-select-search-example` with `EXAMPLE_REPO_TOKEN`, polls until completion, and outputs preview + run URLs. |
 | `comment-release-pr.sh` | `release.yml` | Posts the verification summary (preview URLs + E2E run link) on the active Release PR. |
-| `verify-npm-oidc-version.mjs` | `publish-npm.sh` | Asserts `npm >= 11.5.1`, the minimum CLI version required for npm OIDC Trusted Publishing. |
-| `publish-npm.sh` | `release.yml` | Verifies npm CLI version and tarball `name`/`version` metadata, then runs `npm publish <tgz> --provenance --access public`. |
-| `dispatch-example-sync.sh` | `release.yml` | Dispatches `sync-package.yml` on `ngx-mat-select-search-example` after publish to open an automated PR updating StackBlitz. |
+| `verify-npm-oidc-version.mjs` | `publish-npm.sh` | Asserts `npm >= 11.15.0`, the minimum CLI version required for `npm stage publish` with OIDC Trusted Publishing. |
+| `publish-npm.sh` | `release.yml` | Verifies npm CLI version and tarball `name`/`version` metadata, then runs `npm stage publish <tgz> --provenance --access public` and logs 2FA approval instructions. |
+| `dispatch-example-sync.sh` | `release.yml` | Dispatches `sync-package.yml` on `ngx-mat-select-search-example` (`mode: sync-example`) after a staged version is approved with 2FA on npmjs.com to update StackBlitz. |
+| `close-failing-dependabot-pr.mjs` | `dependabot-triage.yml` | Closes open `dependabot[bot]` PRs when `CI` or `Angular Compatibility Matrix` fails, leaving human PRs untouched. |

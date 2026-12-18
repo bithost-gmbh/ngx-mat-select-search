@@ -13,7 +13,7 @@ Guidance for AI coding agents and maintainers working in `bithost-gmbh/ngx-mat-s
 
 ## Local Development & Verification Commands
 
-Requires **Node.js >= 22.22.3** (CI uses **Node 24.x**, which also bundles npm `>= 11.5.1` required for npm OIDC Trusted Publishing).
+Requires **Node.js >= 22.22.3** (CI uses **Node 24.x**, which also bundles npm `>= 11.15.0` required for `npm stage publish` with npm OIDC Trusted Publishing).
 
 ```bash
 npm ci
@@ -46,16 +46,18 @@ Releases run entirely in GitHub Actions — **do not run `npm publish` from a lo
    - That workflow installs the candidate `.tgz`, deploys it online to `https://bithost-gmbh.github.io/ngx-mat-select-search-example/prerelease/` (while keeping `/master/` intact), waits for `prerelease/build-info.json` propagation, and runs the full Playwright E2E suite against the live `/prerelease/` URL.
    - A comment with the live preview URL and E2E run link is posted directly on the Release PR so the maintainer can manually inspect it before merging.
    - If `EXAMPLE_REPO_TOKEN` is not set, `preview-and-e2e` falls back to running Playwright E2E locally against a fresh checkout of `ngx-mat-select-search-example`.
-3. **Approval-Gated Publish via npm Trusted Publishing (OIDC)**
+3. **Approval-Gated Staged Publish via npm Trusted Publishing (OIDC)**
    - Merging the Release PR causes `release-please` to create the GitHub tag and GitHub Release.
-   - After `preview-and-e2e` passes for the release tag, `publish-npm` runs inside the `npm-publish` GitHub Environment (configured with required maintainer approval) on Node `24.x` (`npm >= 11.5.1`) with `id-token: write` and publishes the exact verified `.tgz` tarball using `npm publish <tgz> --provenance --access public` — **no static `NPM_TOKEN` secret is used**.
-4. **Post-Publish Example Repo Sync**
-   - Once `publish-npm` succeeds, `sync-example-repo` triggers `sync-package.yml` in `ngx-mat-select-search-example` to open an automated, E2E-verified PR bumping `ngx-mat-select-search` to the newly published version (keeping StackBlitz up to date).
+   - After `preview-and-e2e` passes for the release tag, `publish-npm` runs inside the `npm-publish` GitHub Environment (configured with required maintainer approval) on Node `24.x` (`npm >= 11.15.0`) with `id-token: write` and stages the exact verified `.tgz` tarball using `npm stage publish <tgz> --provenance --access public` — **no static `NPM_TOKEN` secret is used**.
+   - The staged version is **not publicly installable** until a maintainer reviews and approves it with **2FA** in the **Staged Packages** tab on `npmjs.com` (or via `npm stage approve <stage-id>`).
+4. **Post-Approval Example Repo Sync**
+   - Once the staged release is approved with 2FA and live on npm, trigger `release.yml` with `mode: sync-example` (leaving `ref` empty to use `master`'s `package.json` version, or specifying a semver) — or run `sync-package.yml` directly in `ngx-mat-select-search-example` — to open an automated, E2E-verified PR updating StackBlitz.
 5. **Manual Triggers & PR Previews (`workflow_dispatch` on `release.yml`)**
    - `mode: preview` — deploy a preview of any branch or PR (`ref: pull/<N>/head`, `subpath: pr-<N>`, leaving `/master/` and `/prerelease/` untouched):
      - `deploy_main_demo: true` deploys the main repo demo to `https://bithost-gmbh.github.io/ngx-mat-select-search/<subpath>/` (preserving `/` from `master`).
      - `deploy_example_app: true` also builds the candidate `.tgz` into `ngx-mat-select-search-example`, deploys it to `https://bithost-gmbh.github.io/ngx-mat-select-search-example/<subpath>/` (preserving `/master/`), and runs Playwright E2E against it.
-   - `mode: publish` — verify and publish an existing tag/ref (supports custom `npm_tag`, e.g. `next` for prereleases).
+   - `mode: publish` — verify and stage an existing tag/ref on npm (supports custom `npm_tag`, e.g. `next` for prereleases).
+   - `mode: sync-example` — dispatch `sync-package.yml` in `ngx-mat-select-search-example` after approving a staged version on `npmjs.com`.
    - `mode: release-please` — manually re-run `release-please`.
 6. **Workflow Scripts & Security Boundaries (`.github/scripts/`)**
    - All non-trivial workflow shell/Node logic lives in `.github/scripts/` (documented in `.github/scripts/README.md`).
@@ -84,6 +86,7 @@ For the full online pipeline to work end-to-end:
    - Repository: `ngx-mat-select-search`
    - Workflow filename: `release.yml`
    - Environment name: `npm-publish`
-   - Allowed actions: enable **`npm publish`** (note: npm requires the first trusted publish within 2 days of saving the config).
+   - Allowed actions: leave **`Allow npm publish` unchecked** (stage-only: `npm stage publish` is allowed; note npm requires the first staged publish within 2 days of saving the config).
+   - Publishing access: select **`Require two-factor authentication and disallow bypass 2fa tokens (recommended)`**.
 4. **Cross-repo token (`ngx-mat-select-search`)**: Create a fine-grained PAT scoped **only** to `bithost-gmbh/ngx-mat-select-search-example` with `Actions: Read and write`, `Contents: Read and write`, and `Pull requests: Read and write`, and save it as repository secret `EXAMPLE_REPO_TOKEN` in `bithost-gmbh/ngx-mat-select-search`.
 5. **Branch protection (`ngx-mat-select-search`)**: Protect `master` with required checks (`Lint, Unit Tests, and Build`, `E2E Test in Example App`, `Validate Conventional Commit PR title`) and prefer squash merges.

@@ -1,0 +1,45 @@
+# Automatically closes failing Dependabot PRs so maintainers only review
+# dependency updates that cleanly build and pass unit, E2E, and compatibility tests.
+#
+# Security model:
+# - Uses `workflow_run` on `master`, checks out ONLY `.github/scripts` from `master`,
+#   and NEVER checks out or executes untrusted PR code.
+# - `close-failing-dependabot-pr.mjs` strictly verifies `pr.user.login === 'dependabot[bot]'`
+#   and never touches human PRs.
+name: Dependabot Auto-Close on Failure
+
+on:
+  workflow_run:
+    workflows:
+      - "CI"
+      - "Angular Compatibility Matrix"
+    types:
+      - completed
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  close-failing-dependabot-pr:
+    name: Close Failing Dependabot PR
+    if: |
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout trusted scripts from master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          sparse-checkout: .github/scripts
+          path: scripts-repo
+
+      - name: Close PR if authored by dependabot[bot]
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: node scripts-repo/.github/scripts/close-failing-dependabot-pr.mjs
