@@ -34,3 +34,4 @@ This directory holds the shell and Node.js scripts used by `.github/workflows/*.
 | `verify-npm-oidc-version.mjs` | `publish-npm.sh` | Asserts `npm >= 11.5.1`, the minimum CLI version required for npm OIDC Trusted Publishing. |
 | `publish-npm.sh` | `release.yml` | Verifies npm CLI version and tarball `name`/`version` metadata, then runs `npm publish <tgz> --provenance --access public`. |
 | `dispatch-example-sync.sh` | `release.yml` | Dispatches `sync-package.yml` on `ngx-mat-select-search-example` after publish to open an automated PR updating StackBlitz. |
+| `close-failing-dependabot-pr.mjs` | `dependabot-triage.yml` | Closes open `dependabot[bot]` PRs when `CI` or `Angular Compatibility Matrix` fails, leaving human PRs untouched. |

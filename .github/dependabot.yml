@@ -1,8 +1,58 @@
+# Dependabot configuration for ngx-mat-select-search.
+# - Updates both package.json and package-lock.json (`versioning-strategy: increase`)
+#   so lockfile-only bumps do not cause mismatched version build failures.
+# - Groups Angular ecosystem updates together so peer versions stay aligned.
+# - Ignores major Angular/TypeScript upgrades (handled manually via `ng update`).
+# - Failing Dependabot PRs are automatically closed by `.github/workflows/dependabot-triage.yml`.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    groups:
+      github-actions:
+        patterns:
+          - "*"
     commit-message:
       prefix: "ci"
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    versioning-strategy: increase
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+    commit-message:
+      prefix: "chore"
+      prefix-development: "chore"
+      include: "scope"
+    ignore:
+      # Major Angular / compiler / TypeScript upgrades require `ng update` migrations.
+      - dependency-name: "@angular/*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "ng-packagr"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "angular-eslint"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+    groups:
+      angular-minor-and-patch:
+        patterns:
+          - "@angular/*"
+          - "ng-packagr"
+          - "angular-eslint"
+        update-types:
+          - "minor"
+          - "patch"
+      npm-minor-and-patch:
+        exclude-patterns:
+          - "@angular/*"
+          - "ng-packagr"
+          - "angular-eslint"
+        update-types:
+          - "minor"
+          - "patch"
