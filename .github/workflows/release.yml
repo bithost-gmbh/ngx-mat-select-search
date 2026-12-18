@@ -120,7 +120,7 @@ jobs:
           PR_JSON: ${{ steps.release.outputs.pr }}
         run: node scripts-repo/.github/scripts/parse-release-pr.mjs
 
-  # 2. Validate and resolve `target_ref` and `subpath` using trusted scripts from `master`.
+  # 2. Validate and resolve `target_ref`, immutable `target_sha`, and `subpath` using trusted scripts from `master`.
   resolve-target:
     name: Resolve & Validate Target Ref
     needs: release-please
@@ -134,6 +134,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       target_ref: ${{ steps.resolve.outputs.target_ref }}
+      target_sha: ${{ steps.resolve.outputs.target_sha }}
       subpath: ${{ steps.resolve.outputs.subpath }}
       pr_number: ${{ steps.resolve.outputs.pr_number }}
     steps:
@@ -145,9 +146,10 @@ jobs:
           path: scripts-repo
           persist-credentials: false
 
-      - name: Resolve target ref and preview subpath
+      - name: Resolve target ref, immutable SHA, and preview subpath
         id: resolve
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
           INPUT_MODE: ${{ inputs.mode }}
           INPUT_REF: ${{ inputs.ref }}
@@ -160,7 +162,7 @@ jobs:
         run: bash scripts-repo/.github/scripts/resolve-release-target.sh
 
   # 3. Isolated untrusted build VM (read-only token, ZERO secrets, no master cache):
-  #    lints, tests, and packs the candidate .tgz tarball from `target_ref`.
+  #    verifies HEAD == target_sha, lints, tests, and packs the candidate .tgz tarball.
   build-candidate:
     name: Build, Test & Pack Candidate Library
     needs: resolve-target
@@ -176,6 +178,17 @@ jobs:
           ref: ${{ needs.resolve-target.outputs.target_ref }}
           path: candidate
           persist-credentials: false
+
+      - name: Verify checked-out commit matches resolved SHA
+        working-directory: candidate
+        env:
+          EXPECTED_SHA: ${{ needs.resolve-target.outputs.target_sha }}
+        run: |
+          ACTUAL_SHA="$(git rev-parse HEAD)"
+          if [ "${ACTUAL_SHA,,}" != "${EXPECTED_SHA,,}" ]; then
+            echo "::error::Candidate ref changed after resolution (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA})"
+            exit 1
+          fi
 
       - name: Checkout trusted scripts from master
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -228,6 +241,17 @@ jobs:
           ref: ${{ needs.resolve-target.outputs.target_ref }}
           path: candidate-app
           persist-credentials: false
+
+      - name: Verify checked-out commit matches resolved SHA
+        working-directory: candidate-app
+        env:
+          EXPECTED_SHA: ${{ needs.resolve-target.outputs.target_sha }}
+        run: |
+          ACTUAL_SHA="$(git rev-parse HEAD)"
+          if [ "${ACTUAL_SHA,,}" != "${EXPECTED_SHA,,}" ]; then
+            echo "::error::Candidate ref changed after resolution (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA})"
+            exit 1
+          fi
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -296,6 +320,9 @@ jobs:
     name: Deploy Main Demo Preview
     needs: [resolve-target, assemble-main-preview]
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write
@@ -311,9 +338,9 @@ jobs:
       - name: Deploy to GitHub Pages
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
-  # 5. Isolated trusted VM (checks out scripts from `master` ONLY):
-  #    dispatches online preview + live Playwright E2E in ngx-mat-select-search-example
-  #    (falling back to local E2E if EXAMPLE_REPO_TOKEN is not set) and comments on Release PRs.
+  # 5a. Read-only VM (`contents: read` ONLY, zero write permissions on this repo):
+  #     dispatches online preview + live Playwright E2E in ngx-mat-select-search-example
+  #     (falling back to local E2E with strict tarball verification if EXAMPLE_REPO_TOKEN is unset).
   preview-and-e2e:
     name: Online Example Preview & Playwright E2E
     needs: [release-please, resolve-target, build-candidate]
@@ -328,8 +355,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: write
     outputs:
+      online_deployed: ${{ steps.online-preview.outputs.online_deployed }}
       preview_url: ${{ steps.online-preview.outputs.preview_url }}
       run_url: ${{ steps.online-preview.outputs.run_url }}
     steps:
@@ -346,11 +373,13 @@ jobs:
         env:
           EXAMPLE_REPO_TOKEN: ${{ secrets.EXAMPLE_REPO_TOKEN }}
           LIB_REF: ${{ needs.resolve-target.outputs.target_ref }}
+          EXPECTED_SHA: ${{ needs.resolve-target.outputs.target_sha }}
           EXPECTED_VERSION: ${{ needs.build-candidate.outputs.version }}
           SUBPATH: ${{ needs.resolve-target.outputs.subpath }}
         run: bash scripts-repo/.github/scripts/dispatch-example-preview.sh
 
-      # Fallback when EXAMPLE_REPO_TOKEN is not configured: verify the exact packed .tgz locally.
+      # Fallback when EXAMPLE_REPO_TOKEN is not configured: verify the exact packed .tgz locally
+      # without `cache: npm` (so fallback runs never write to `refs/heads/master` cache).
       - name: Checkout example repository (local E2E fallback)
         if: steps.online-preview.outputs.online_deployed != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -372,29 +401,49 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.x"
-          cache: npm
-          cache-dependency-path: example/package-lock.json
 
       - name: Run local Playwright E2E (fallback)
         if: steps.online-preview.outputs.online_deployed != 'true'
         env:
           EXAMPLE_DIR: ${{ github.workspace }}/example
           TGZ_DIR: ${{ github.workspace }}/candidate-pkg
+          SCRIPTS_DIR: ${{ github.workspace }}/scripts-repo/.github/scripts
           EXPECTED_LIB_VERSION: ${{ needs.build-candidate.outputs.version }}
         run: bash scripts-repo/.github/scripts/install-tarball-and-e2e.sh
 
+  # 5b. Dedicated privilege-separated VM (`pull-requests: write`, executes zero artifacts):
+  #     posts pre-release verification summary onto the active Release PR.
+  comment-release-pr:
+    name: Comment Preview Status on Release PR
+    needs: [release-please, build-candidate, preview-and-e2e]
+    if: |
+      always() &&
+      needs.preview-and-e2e.result == 'success' &&
+      needs.release-please.outputs.pr_number != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout trusted scripts from master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          sparse-checkout: .github/scripts
+          path: scripts-repo
+          persist-credentials: false
+
       - name: Comment preview status on Release PR
-        if: needs.release-please.outputs.pr_number != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ needs.release-please.outputs.pr_number }}
           VERSION: ${{ needs.build-candidate.outputs.version }}
-          ONLINE_DEPLOYED: ${{ steps.online-preview.outputs.online_deployed }}
-          PREVIEW_URL: ${{ steps.online-preview.outputs.preview_url }}
-          RUN_URL: ${{ steps.online-preview.outputs.run_url }}
+          ONLINE_DEPLOYED: ${{ needs.preview-and-e2e.outputs.online_deployed }}
+          PREVIEW_URL: ${{ needs.preview-and-e2e.outputs.preview_url }}
+          RUN_URL: ${{ needs.preview-and-e2e.outputs.run_url }}
         run: bash scripts-repo/.github/scripts/comment-release-pr.sh
 
-  # 5b. When a maintainer runs manual `mode: preview` for a PR (`pull/<N>/head`),
+  # 5c. When a maintainer runs manual `mode: preview` for a PR (`pull/<N>/head`),
   #     automatically post/update the clickable preview link(s) directly on that PR.
   comment-pr-preview:
     name: Comment Preview Links on PR
@@ -424,6 +473,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ needs.resolve-target.outputs.pr_number }}
+          TARGET_SHA: ${{ needs.resolve-target.outputs.target_sha }}
           MAIN_PREVIEW_URL: ${{ needs.deploy-main-preview.outputs.preview_url }}
           EXAMPLE_PREVIEW_URL: ${{ needs.preview-and-e2e.outputs.preview_url }}
           EXAMPLE_RUN_URL: ${{ needs.preview-and-e2e.outputs.run_url }}

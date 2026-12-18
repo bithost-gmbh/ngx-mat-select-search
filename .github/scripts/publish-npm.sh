@@ -35,20 +35,9 @@ if [ -z "$TGZ" ] || [ ! -f "$TGZ" ]; then
   exit 1
 fi
 
-# Verify tarball metadata before staging
-PKG_META="$(tar -xOf "$TGZ" package/package.json)"
-PKG_NAME="$(echo "$PKG_META" | jq -r .name)"
-PKG_VERSION="$(echo "$PKG_META" | jq -r .version)"
-
-if [ "$PKG_NAME" != "ngx-mat-select-search" ]; then
-  echo "::error::Refusing to stage unexpected package name '${PKG_NAME}'"
-  exit 1
-fi
-
-if [ -n "${EXPECTED_VERSION:-}" ] && [ "$PKG_VERSION" != "$EXPECTED_VERSION" ]; then
-  echo "::error::Tarball version '${PKG_VERSION}' does not match expected version '${EXPECTED_VERSION}'"
-  exit 1
-fi
+# Strictly verify tarball entries, manifest, tslib-only deps, and zero scripts before staging
+PKG_NAME="ngx-mat-select-search"
+PKG_VERSION="$(TGZ_PATH="$TGZ" EXPECTED_VERSION="${EXPECTED_VERSION:-}" node "${SCRIPTS_DIR}/verify-tarball-safe.mjs")"
 
 echo "Staging ${PKG_NAME}@${PKG_VERSION} (${TGZ}) with dist-tag '${NPM_TAG}'"
 npm stage publish "$TGZ" --tag "$NPM_TAG" --provenance --access public

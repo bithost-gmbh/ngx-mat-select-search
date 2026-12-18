@@ -38,3 +38,5 @@ This directory holds the shell and Node.js scripts used by `.github/workflows/*.
 | `close-failing-dependabot-pr.mjs` | `dependabot-triage.yml` | Closes open `dependabot[bot]` PRs when `CI` or `Angular Compatibility Matrix` fails, leaving human PRs untouched. |
 | `resolve-pr-preview.mjs` | `pr-preview.yml` | Authorizes maintainer `/preview` PR comments (`admin`/`maintain`/`write`), reacts with 👀, and pins the exact PR `head.sha` (TOCTOU-safe). |
 | `comment-pr-preview.sh` | `pr-preview.yml`, `release.yml` | Posts (or updates in-place) the clickable live `/pr-<N>/` demo preview link(s) directly onto the pull request. |
+| `verify-tarball-safe.mjs` | `publish-npm.sh`, `install-tarball-and-e2e.sh` | Strictly validates `.tgz` archive entries (regular files only, allowlisted paths), `tslib`-only runtime dependency, and zero `scripts`/`bin` before installation or npm staging. |
+| `update-contributors-readme.mjs` | `main.yml` | Zero-dependency script that refreshes the community Contributors table in `README.md` via `gh api` (replacing 3rd-party `akhilmhdh/contributors-readme-action`). |

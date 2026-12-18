@@ -19,6 +19,8 @@ if [ -z "$TGZ" ] || [ ! -f "$TGZ" ]; then
   exit 1
 fi
 
+TGZ_PATH="$TGZ" node "${SCRIPTS_DIR}/verify-tarball-safe.mjs" >/dev/null
+
 cd "$APP_DIR"
 node "${SCRIPTS_DIR}/set-tarball-dep.mjs" package.json "$TGZ"
 rm -f package-lock.json

@@ -104,7 +104,7 @@ Thank you very much to all our community contributors!
                 <a href="https://github.com/swierzbicki">
                     <img src="https://avatars.githubusercontent.com/u/7196324?v=4" width="100;" alt="swierzbicki"/>
                     <br />
-                    <sub><b>Sebastian Wierzbicki </b></sub>
+                    <sub><b>Sebastian Wierzbicki</b></sub>
                 </a>
             </td>
             <td align="center">
@@ -118,7 +118,7 @@ Thank you very much to all our community contributors!
                 <a href="https://github.com/sirh3e">
                     <img src="https://avatars.githubusercontent.com/u/24867927?v=4" width="100;" alt="sirh3e"/>
                     <br />
-                    <sub><b>Sirh3e</b></sub>
+                    <sub><b>sirh3e</b></sub>
                 </a>
             </td>
 		</tr>
@@ -134,7 +134,7 @@ Thank you very much to all our community contributors!
                 <a href="https://github.com/melroy89">
                     <img src="https://avatars.githubusercontent.com/u/628926?v=4" width="100;" alt="melroy89"/>
                     <br />
-                    <sub><b>Melroy Van Den Berg</b></sub>
+                    <sub><b>Melroy van den Berg</b></sub>
                 </a>
             </td>
             <td align="center">
@@ -162,7 +162,7 @@ Thank you very much to all our community contributors!
                 <a href="https://github.com/alexandrupaul7">
                     <img src="https://avatars.githubusercontent.com/u/28051061?v=4" width="100;" alt="alexandrupaul7"/>
                     <br />
-                    <sub><b>Null</b></sub>
+                    <sub><b>alexandrupaul7</b></sub>
                 </a>
             </td>
 		</tr>
@@ -222,7 +222,7 @@ Thank you very much to all our community contributors!
                 <a href="https://github.com/GipHub123">
                     <img src="https://avatars.githubusercontent.com/u/12637608?v=4" width="100;" alt="GipHub123"/>
                     <br />
-                    <sub><b>Null</b></sub>
+                    <sub><b>GipHub123</b></sub>
                 </a>
             </td>
             <td align="center">
@@ -243,7 +243,7 @@ Thank you very much to all our community contributors!
                 <a href="https://github.com/himanshu-singh1995">
                     <img src="https://avatars.githubusercontent.com/u/29891513?v=4" width="100;" alt="himanshu-singh1995"/>
                     <br />
-                    <sub><b>Null</b></sub>
+                    <sub><b>himanshu-singh1995</b></sub>
                 </a>
             </td>
             <td align="center">
@@ -338,7 +338,7 @@ Thank you very much to all our community contributors!
                 <a href="https://github.com/shenay-aydan">
                     <img src="https://avatars.githubusercontent.com/u/38660036?v=4" width="100;" alt="shenay-aydan"/>
                     <br />
-                    <sub><b>Null</b></sub>
+                    <sub><b>shenay-aydan</b></sub>
                 </a>
             </td>
 		</tr>
@@ -354,7 +354,7 @@ Thank you very much to all our community contributors!
                 <a href="https://github.com/nischi">
                     <img src="https://avatars.githubusercontent.com/u/2036054?v=4" width="100;" alt="nischi"/>
                     <br />
-                    <sub><b>Thierry Nischelwitzer</b></sub>
+                    <sub><b>Nischi</b></sub>
                 </a>
             </td>
             <td align="center">
@@ -368,21 +368,21 @@ Thank you very much to all our community contributors!
                 <a href="https://github.com/WX9yMOXWId">
                     <img src="https://avatars.githubusercontent.com/u/30053114?v=4" width="100;" alt="WX9yMOXWId"/>
                     <br />
-                    <sub><b>Null</b></sub>
+                    <sub><b>WX9yMOXWId</b></sub>
                 </a>
             </td>
             <td align="center">
                 <a href="https://github.com/zpaynter">
                     <img src="https://avatars.githubusercontent.com/u/29746771?v=4" width="100;" alt="zpaynter"/>
                     <br />
-                    <sub><b>Null</b></sub>
+                    <sub><b>zpaynter</b></sub>
                 </a>
             </td>
             <td align="center">
                 <a href="https://github.com/evoltafreak">
                     <img src="https://avatars.githubusercontent.com/u/11610680?v=4" width="100;" alt="evoltafreak"/>
                     <br />
-                    <sub><b>Joshua</b></sub>
+                    <sub><b>evoltafreak</b></sub>
                 </a>
             </td>
 		</tr>
@@ -391,18 +391,18 @@ Thank you very much to all our community contributors!
                 <a href="https://github.com/lorenzbaier">
                     <img src="https://avatars.githubusercontent.com/u/64407215?v=4" width="100;" alt="lorenzbaier"/>
                     <br />
-                    <sub><b>Null</b></sub>
+                    <sub><b>lorenzbaier</b></sub>
                 </a>
             </td>
             <td align="center">
                 <a href="https://github.com/ruekart">
                     <img src="https://avatars.githubusercontent.com/u/9154610?v=4" width="100;" alt="ruekart"/>
                     <br />
-                    <sub><b>Null</b></sub>
+                    <sub><b>ruekart</b></sub>
                 </a>
             </td>
 		</tr>
-	<tbody>
+	</tbody>
 </table>
 <!-- readme: contributors -end -->
 
