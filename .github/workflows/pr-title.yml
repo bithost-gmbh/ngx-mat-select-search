@@ -1,3 +1,10 @@
+# Enforces Conventional Commit syntax on pull request titles so squash-merges
+# produce clean, accurate CHANGELOG.md entries via release-please.
+#
+# Security model:
+# - Uses `pull_request_target` only so forked PR titles can be inspected cleanly,
+#   with read-only `pull-requests: read` permission.
+# - NEVER checks out PR code and NEVER executes repository scripts or uses secrets.
 name: PR Title Lint
 
 on:

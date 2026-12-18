@@ -1,4 +1,35 @@
-name: Release
+# Automated release, pre-release preview, PR preview, and npm OIDC publish pipeline.
+#
+# Modes:
+# - Push to `master` (default):
+#     1. `release-please` opens/updates the Release PR (CHANGELOG.md, package.json,
+#        package-lock.json, MatSelectSearchVersion) or cuts a GitHub Release when
+#        the Release PR is merged.
+#     2. `build-candidate` runs lint, unit tests, and packs the candidate `.tgz`.
+#     3. `preview-and-e2e` deploys the candidate `.tgz` into `ngx-mat-select-search-example`
+#        at `/prerelease/`, runs live Playwright E2E, and comments on the Release PR.
+#     4. After merging the Release PR, `publish-npm` pauses at the `npm-publish`
+#        GitHub Environment for maintainer approval, then publishes via npm OIDC
+#        Trusted Publishing (`--provenance`, no static NPM_TOKEN), and
+#        `sync-example-repo` opens a PR updating StackBlitz.
+#
+# - Manual `workflow_dispatch` (`mode: preview`):
+#     Lets a maintainer deploy a preview of ANY branch/PR (e.g. `ref: pull/657/head`,
+#     `subpath: pr-657`) to:
+#       - Main repo demo:   https://bithost-gmbh.github.io/ngx-mat-select-search/<subpath>/
+#       - Example app:      https://bithost-gmbh.github.io/ngx-mat-select-search-example/<subpath>/
+#     while keeping `/` (main repo) and `/master/` (example repo) intact.
+#
+# Security & job-isolation model (only maintainers are trusted):
+# - Never triggered by `pull_request` or `pull_request_target`.
+# - Untrusted PR code (when a maintainer manually previews `pull/<N>/head`) runs ONLY
+#   in `build-candidate` and `build-main-preview` with `contents: read` and ZERO secrets.
+# - Privileged jobs (`preview-and-e2e`, `publish-npm`, `sync-example-repo`) run on fresh
+#   VMs and check out `.github/scripts/` strictly from `master`, so a PR cannot tamper
+#   with scripts that handle `EXAMPLE_REPO_TOKEN`, `pull-requests: write`, or OIDC publish.
+# - Maintainers should still inspect an external PR's diff before triggering a preview
+#   deployment to GitHub Pages.
+name: Release & Preview
 
 on:
   push:
@@ -7,29 +38,46 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Workflow mode: release-please (normal), preview (deploy preview & E2E only), or publish (verify & publish a tag)"
+        description: "Workflow mode: release-please (normal), preview (deploy PR/branch preview), or publish (verify & publish a tag)"
         required: true
-        default: "release-please"
+        default: "preview"
         type: choice
         options:
-          - release-please
           - preview
+          - release-please
           - publish
       ref:
-        description: "Git ref (branch, tag, or SHA) to test/publish when mode is preview or publish (defaults to current ref)"
+        description: "Git ref to test/publish (branch, tag, SHA, or pull/<PR#>/head; defaults to master)"
         required: false
         default: ""
         type: string
+      subpath:
+        description: "Preview URL subpath (e.g. pr-657; auto-derived for pull/<PR#>/head, otherwise 'prerelease'; never 'master')"
+        required: false
+        default: ""
+        type: string
+      deploy_main_demo:
+        description: "In preview mode: deploy the main repo demo under /ngx-mat-select-search/<subpath>/"
+        required: false
+        default: true
+        type: boolean
+      deploy_example_app:
+        description: "In preview mode: also build & deploy ngx-mat-select-search-example under /<subpath>/ with live E2E"
+        required: false
+        default: true
+        type: boolean
       npm_tag:
-        description: "npm dist-tag (e.g. latest or next) when publishing"
+        description: "npm dist-tag (e.g. latest or next) when mode is publish"
         required: false
         default: "latest"
         type: string
 
+# Default least-privilege permissions; escalated per job only where strictly needed.
 permissions:
   contents: read
 
 jobs:
+  # 1. Maintain the rolling Release PR and cut GitHub tags/releases on `master`.
   release-please:
     name: Release Please
     if: github.event_name == 'push' || inputs.mode == 'release-please'
@@ -47,6 +95,13 @@ jobs:
       pr_number: ${{ steps.parse-pr.outputs.pr_number }}
       pr_version: ${{ steps.parse-pr.outputs.pr_version }}
     steps:
+      - name: Checkout trusted scripts from master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          sparse-checkout: .github/scripts
+          path: scripts-repo
+
       - name: Run release-please
         id: release
         uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
@@ -59,87 +114,87 @@ jobs:
         if: steps.release.outputs.prs_created == 'true'
         env:
           PR_JSON: ${{ steps.release.outputs.pr }}
-        run: |
-          node -e "
-            const fs = require('node:fs');
-            const pr = JSON.parse(process.env.PR_JSON || '{}');
-            const lines = [];
-            if (pr.headBranchName) lines.push('pr_branch=' + pr.headBranchName);
-            if (pr.number) lines.push('pr_number=' + pr.number);
-            const match = (pr.title || '').match(/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/);
-            if (match) lines.push('pr_version=' + match[1]);
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, lines.join('\n') + '\n');
-          "
+        run: node scripts-repo/.github/scripts/parse-release-pr.mjs
 
-  preview-and-e2e:
-    name: Build Candidate, Online Preview & Playwright E2E
+  # 2. Validate and resolve `target_ref` and `subpath` using trusted scripts from `master`.
+  resolve-target:
+    name: Resolve & Validate Target Ref
     needs: release-please
     if: |
-      always() && (
+      always() &&
+      (needs.release-please.result == 'success' || needs.release-please.result == 'skipped') && (
         needs.release-please.outputs.release_created == 'true' ||
         needs.release-please.outputs.prs_created == 'true' ||
         (github.event_name == 'workflow_dispatch' && (inputs.mode == 'preview' || inputs.mode == 'publish'))
       )
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
     outputs:
-      target_ref: ${{ steps.resolve-target.outputs.target_ref }}
-      version: ${{ steps.pkg-meta.outputs.version }}
-      preview_url: ${{ steps.online-preview.outputs.preview_url }}
+      target_ref: ${{ steps.resolve.outputs.target_ref }}
+      subpath: ${{ steps.resolve.outputs.subpath }}
     steps:
-      - name: Resolve target ref
-        id: resolve-target
+      - name: Checkout trusted scripts from master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          sparse-checkout: .github/scripts
+          path: scripts-repo
+
+      - name: Resolve target ref and preview subpath
+        id: resolve
         env:
           EVENT_NAME: ${{ github.event_name }}
+          INPUT_MODE: ${{ inputs.mode }}
           INPUT_REF: ${{ inputs.ref }}
+          INPUT_SUBPATH: ${{ inputs.subpath }}
           RELEASE_CREATED: ${{ needs.release-please.outputs.release_created }}
           RELEASE_SHA: ${{ needs.release-please.outputs.sha }}
           RELEASE_TAG: ${{ needs.release-please.outputs.tag_name }}
           PR_BRANCH: ${{ needs.release-please.outputs.pr_branch }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
-        run: |
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_REF" ]; then
-            TARGET="$INPUT_REF"
-          elif [ "$RELEASE_CREATED" = "true" ] && [ -n "$RELEASE_TAG" ]; then
-            TARGET="$RELEASE_TAG"
-          elif [ "$RELEASE_CREATED" = "true" ] && [ -n "$RELEASE_SHA" ]; then
-            TARGET="$RELEASE_SHA"
-          elif [ -n "$PR_BRANCH" ]; then
-            TARGET="$PR_BRANCH"
-          else
-            TARGET="$GITHUB_REF_NAME"
-          fi
-          echo "target_ref=$TARGET" >> "$GITHUB_OUTPUT"
-          echo "Resolved target ref: $TARGET"
+        run: bash scripts-repo/.github/scripts/resolve-release-target.sh
 
-      - name: Checkout target ref
+  # 3. Isolated untrusted build VM (read-only token, ZERO secrets): lints, tests,
+  #    and packs the candidate .tgz tarball from `target_ref`.
+  build-candidate:
+    name: Build, Test & Pack Candidate Library
+    needs: resolve-target
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.pack.outputs.version }}
+    steps:
+      - name: Checkout candidate ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.resolve-target.outputs.target_ref }}
+          ref: ${{ needs.resolve-target.outputs.target_ref }}
+          path: candidate
+
+      - name: Checkout trusted scripts from master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          sparse-checkout: .github/scripts
+          path: scripts-repo
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.x"
           cache: npm
+          cache-dependency-path: candidate/package-lock.json
 
-      - name: Install dependencies, lint, test, and pack library
-        id: pkg-meta
+      - name: Install dependencies, lint, unit test, and pack library
+        id: pack
+        working-directory: candidate
         env:
           CHROME_BIN: google-chrome
+          OUTPUT_DIR: ${{ github.workspace }}/artifacts
         run: |
           npm ci
           npm run lint
           npm run test.ci
-          npm run build-lib
-          mkdir -p artifacts
-          (cd dist-lib && npm pack --pack-destination "$GITHUB_WORKSPACE/artifacts")
-          VERSION="$(node -p "require('./dist-lib/package.json').version")"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Packed ngx-mat-select-search@$VERSION"
-          ls -la artifacts/
+          bash "${GITHUB_WORKSPACE}/scripts-repo/.github/scripts/pack-library.sh"
 
       - name: Upload release package artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -148,122 +203,155 @@ jobs:
           path: artifacts/*.tgz
           retention-days: 14
 
+  # 4a. Optional main-repo demo preview build (isolated VM, ZERO secrets):
+  #     builds `/` from `master` + `/<subpath>/` from `target_ref` into one atomic artifact.
+  build-main-preview:
+    name: Build Main Demo Preview (/${{ needs.resolve-target.outputs.subpath }}/)
+    needs: resolve-target
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'preview' && inputs.deploy_main_demo
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout master (preserves live root demo and provides trusted scripts)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          path: master-app
+
+      - name: Checkout candidate ref for preview
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve-target.outputs.target_ref }}
+          path: candidate-app
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.x"
+
+      - name: Build combined GitHub Pages site (root=/ and preview=/<subpath>/)
+        env:
+          MASTER_DIR: ${{ github.workspace }}/master-app
+          CANDIDATE_DIR: ${{ github.workspace }}/candidate-app
+          SUBPATH: ${{ needs.resolve-target.outputs.subpath }}
+          OUT_DIR: ${{ github.workspace }}/pages-site
+        run: bash master-app/.github/scripts/build-main-preview-pages.sh
+
+      - name: Upload GitHub Pages preview artifact
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: pages-site
+
+  # 4b. Deploys the static main-repo preview artifact to GitHub Pages (executes zero repo code).
+  deploy-main-preview:
+    name: Deploy Main Demo Preview (/${{ needs.resolve-target.outputs.subpath }}/)
+    needs: [resolve-target, build-main-preview]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: https://bithost-gmbh.github.io/ngx-mat-select-search/${{ needs.resolve-target.outputs.subpath }}/
+    outputs:
+      preview_url: https://bithost-gmbh.github.io/ngx-mat-select-search/${{ needs.resolve-target.outputs.subpath }}/
+    steps:
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Deploy to GitHub Pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  # 5. Isolated trusted VM (checks out scripts from `master` ONLY):
+  #    dispatches online preview + live Playwright E2E in ngx-mat-select-search-example
+  #    (falling back to local E2E if EXAMPLE_REPO_TOKEN is not set) and comments on Release PRs.
+  preview-and-e2e:
+    name: Online Example Preview & Playwright E2E
+    needs: [release-please, resolve-target, build-candidate]
+    if: |
+      always() &&
+      needs.resolve-target.result == 'success' &&
+      needs.build-candidate.result == 'success' && (
+        github.event_name != 'workflow_dispatch' ||
+        inputs.mode != 'preview' ||
+        inputs.deploy_example_app
+      )
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    outputs:
+      preview_url: ${{ steps.online-preview.outputs.preview_url }}
+    steps:
+      - name: Checkout trusted scripts from master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          sparse-checkout: .github/scripts
+          path: scripts-repo
+
       - name: Deploy online preview & run Playwright E2E in example repo
         id: online-preview
         env:
           EXAMPLE_REPO_TOKEN: ${{ secrets.EXAMPLE_REPO_TOKEN }}
-          LIB_REF: ${{ steps.resolve-target.outputs.target_ref }}
-          EXPECTED_VERSION: ${{ steps.pkg-meta.outputs.version }}
-        run: |
-          if [ -z "$EXAMPLE_REPO_TOKEN" ]; then
-            echo "online_deployed=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::EXAMPLE_REPO_TOKEN is not configured; falling back to local Playwright E2E."
-            exit 0
-          fi
+          LIB_REF: ${{ needs.resolve-target.outputs.target_ref }}
+          EXPECTED_VERSION: ${{ needs.build-candidate.outputs.version }}
+          SUBPATH: ${{ needs.resolve-target.outputs.subpath }}
+        run: bash scripts-repo/.github/scripts/dispatch-example-preview.sh
 
-          export GH_TOKEN="$EXAMPLE_REPO_TOKEN"
-          EXAMPLE_REPO="bithost-gmbh/ngx-mat-select-search-example"
-          STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      # Fallback when EXAMPLE_REPO_TOKEN is not configured: verify the exact packed .tgz locally.
+      - name: Checkout example repository (local E2E fallback)
+        if: steps.online-preview.outputs.online_deployed != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bithost-gmbh/ngx-mat-select-search-example
+          ref: master
+          path: example
 
-          gh workflow run preview-and-e2e.yml \
-            -R "$EXAMPLE_REPO" \
-            --ref master \
-            -f lib_ref="$LIB_REF" \
-            -f expected_version="$EXPECTED_VERSION" \
-            -f subpath=prerelease \
-            -f deploy_pages=true
+      - name: Download release package artifact (local E2E fallback)
+        if: steps.online-preview.outputs.online_deployed != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-package
+          path: candidate-pkg
 
-          # Find the newly dispatched workflow run
-          RUN_ID=""
-          for i in $(seq 1 24); do
-            sleep 5
-            RUN_ID="$(gh api "repos/$EXAMPLE_REPO/actions/workflows/preview-and-e2e.yml/runs?event=workflow_dispatch&per_page=10" \
-              --jq ".workflow_runs[] | select(.created_at >= \"$STARTED_AT\") | .id" | head -n 1 || true)"
-            if [ -n "$RUN_ID" ]; then
-              break
-            fi
-          done
+      - name: Setup Node.js (local E2E fallback)
+        if: steps.online-preview.outputs.online_deployed != 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.x"
+          cache: npm
+          cache-dependency-path: example/package-lock.json
 
-          if [ -z "$RUN_ID" ]; then
-            echo "::error::Timed out waiting for preview-and-e2e.yml run to appear in $EXAMPLE_REPO"
-            exit 1
-          fi
-
-          RUN_URL="https://github.com/$EXAMPLE_REPO/actions/runs/$RUN_ID"
-          PREVIEW_URL="https://bithost-gmbh.github.io/ngx-mat-select-search-example/prerelease/"
-          echo "Triggered preview run: $RUN_URL"
-          echo "run_url=$RUN_URL" >> "$GITHUB_OUTPUT"
-          echo "preview_url=$PREVIEW_URL" >> "$GITHUB_OUTPUT"
-
-          # Poll until completion (up to 15 minutes)
-          STATUS=""
-          CONCLUSION=""
-          for i in $(seq 1 90); do
-            INFO="$(gh api "repos/$EXAMPLE_REPO/actions/runs/$RUN_ID" --jq '{status, conclusion}')"
-            STATUS="$(echo "$INFO" | jq -r .status)"
-            CONCLUSION="$(echo "$INFO" | jq -r .conclusion)"
-            echo "Preview run status: $STATUS (conclusion: $CONCLUSION)"
-            if [ "$STATUS" = "completed" ]; then
-              break
-            fi
-            sleep 10
-          done
-
-          if [ "$STATUS" != "completed" ] || [ "$CONCLUSION" != "success" ]; then
-            echo "::error::Online preview & E2E failed (status=$STATUS, conclusion=$CONCLUSION). See $RUN_URL"
-            exit 1
-          fi
-
-          echo "online_deployed=true" >> "$GITHUB_OUTPUT"
-
-      - name: Fallback local Playwright E2E (when EXAMPLE_REPO_TOKEN is not set)
+      - name: Run local Playwright E2E (fallback)
         if: steps.online-preview.outputs.online_deployed != 'true'
         env:
-          EXPECTED_LIB_VERSION: ${{ steps.pkg-meta.outputs.version }}
-        run: |
-          rm -rf /tmp/example-e2e
-          git clone --depth 1 https://github.com/bithost-gmbh/ngx-mat-select-search-example.git /tmp/example-e2e
-          cd /tmp/example-e2e
-          npm ci
-          TGZ="$(ls "$GITHUB_WORKSPACE"/artifacts/*.tgz | head -n 1)"
-          npm install --no-save "$TGZ"
-          npm run build
-          npx playwright install --with-deps chromium
-          E2E_SERVE_DIST=1 npm run e2e
+          EXAMPLE_DIR: ${{ github.workspace }}/example
+          TGZ_DIR: ${{ github.workspace }}/candidate-pkg
+          EXPECTED_LIB_VERSION: ${{ needs.build-candidate.outputs.version }}
+        run: bash scripts-repo/.github/scripts/install-tarball-and-e2e.sh
 
       - name: Comment preview status on Release PR
         if: needs.release-please.outputs.pr_number != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ needs.release-please.outputs.pr_number }}
-          VERSION: ${{ steps.pkg-meta.outputs.version }}
+          VERSION: ${{ needs.build-candidate.outputs.version }}
           ONLINE_DEPLOYED: ${{ steps.online-preview.outputs.online_deployed }}
           PREVIEW_URL: ${{ steps.online-preview.outputs.preview_url }}
           RUN_URL: ${{ steps.online-preview.outputs.run_url }}
-        run: |
-          if [ "$ONLINE_DEPLOYED" = "true" ]; then
-            BODY="$(printf '%s\n' \
-              "### Pre-release Verification Passed for \`ngx-mat-select-search@${VERSION}\`" \
-              "" \
-              "- **Online Preview**: ${PREVIEW_URL}" \
-              "- **Example Repo E2E Run**: ${RUN_URL}" \
-              "- **Status**: Unit tests, lint, tarball build, online preview deployment, and Playwright E2E all passed." \
-              "" \
-              "Once you have verified the preview, merge this PR to create the GitHub Release and trigger the approval-gated npm publish.")"
-          else
-            BODY="$(printf '%s\n' \
-              "### Pre-release Verification Passed for \`ngx-mat-select-search@${VERSION}\` (Local E2E)" \
-              "" \
-              "- **Status**: Unit tests, lint, tarball build, and local Playwright E2E against \`ngx-mat-select-search-example\` passed." \
-              "- **Note**: Configure the \`EXAMPLE_REPO_TOKEN\` secret to also deploy an online GitHub Pages preview automatically.")"
-          fi
-          gh pr comment "$PR_NUMBER" --body "$BODY"
+        run: bash scripts-repo/.github/scripts/comment-release-pr.sh
 
+  # 6. Approval-gated npm publish using OIDC Trusted Publishing (no NPM_TOKEN).
+  #    Runs ONLY after a GitHub Release is cut (or explicit maintainer `mode: publish`),
+  #    and is further restricted by the `npm-publish` environment (`master` + required reviewer).
   publish-npm:
     name: Publish to npm (OIDC Trusted Publishing)
-    needs: [release-please, preview-and-e2e]
+    needs: [release-please, build-candidate, preview-and-e2e]
     if: |
       always() &&
+      needs.build-candidate.result == 'success' &&
       needs.preview-and-e2e.result == 'success' && (
         needs.release-please.outputs.release_created == 'true' ||
         (github.event_name == 'workflow_dispatch' && inputs.mode == 'publish')
@@ -276,24 +364,20 @@ jobs:
       id-token: write
       contents: read
     steps:
+      - name: Checkout trusted scripts from master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          sparse-checkout: .github/scripts
+          path: scripts-repo
+
+      # IMPORTANT: Do NOT set `registry-url` here; actions/setup-node would write a
+      # placeholder NODE_AUTH_TOKEN into .npmrc that interferes with npm OIDC auth.
+      # Node 24.x bundles npm >= 11.5.1 required for Trusted Publishing.
       - name: Setup Node.js 24 (includes npm >= 11.5.1 for OIDC Trusted Publishing)
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.x"
-
-      - name: Verify npm CLI supports Trusted Publishing
-        run: |
-          npm --version
-          node -e "
-            const [maj, min, pat] = require('node:child_process')
-              .execSync('npm --version', { encoding: 'utf8' })
-              .trim()
-              .split('.')
-              .map(Number);
-            if (maj < 11 || (maj === 11 && (min < 5 || (min === 5 && pat < 1)))) {
-              throw new Error('npm >= 11.5.1 is required for OIDC Trusted Publishing');
-            }
-          "
 
       - name: Download verified release package
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -301,31 +385,31 @@ jobs:
           name: release-package
           path: release-package
 
-      - name: Publish to npm with provenance
+      - name: Verify tarball and publish to npm with provenance
         env:
+          PACKAGE_DIR: ${{ github.workspace }}/release-package
+          SCRIPTS_DIR: ${{ github.workspace }}/scripts-repo/.github/scripts
+          EXPECTED_VERSION: ${{ needs.build-candidate.outputs.version }}
           NPM_TAG: ${{ inputs.npm_tag || 'latest' }}
-        run: |
-          TGZ="$(ls release-package/*.tgz | head -n 1)"
-          echo "Publishing $TGZ with dist-tag $NPM_TAG"
-          npm publish "$TGZ" --tag "$NPM_TAG" --provenance --access public
+        run: bash scripts-repo/.github/scripts/publish-npm.sh
 
+  # 7. After a successful npm publish, open an E2E-verified PR in the example repo
+  #    to bump ngx-mat-select-search and keep the StackBlitz demo current.
   sync-example-repo:
     name: Open Sync PR in Example Repository
-    needs: [preview-and-e2e, publish-npm]
+    needs: [build-candidate, publish-npm]
     if: needs.publish-npm.result == 'success'
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout trusted scripts from master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          sparse-checkout: .github/scripts
+          path: scripts-repo
+
       - name: Trigger sync-package workflow in ngx-mat-select-search-example
         env:
           EXAMPLE_REPO_TOKEN: ${{ secrets.EXAMPLE_REPO_TOKEN }}
-          VERSION: ${{ needs.preview-and-e2e.outputs.version }}
-        run: |
-          if [ -z "$EXAMPLE_REPO_TOKEN" ]; then
-            echo "::notice::EXAMPLE_REPO_TOKEN is not set; skipping automatic PR in ngx-mat-select-search-example."
-            exit 0
-          fi
-          export GH_TOKEN="$EXAMPLE_REPO_TOKEN"
-          gh workflow run sync-package.yml \
-            -R bithost-gmbh/ngx-mat-select-search-example \
-            --ref master \
-            -f version="$VERSION"
+          VERSION: ${{ needs.build-candidate.outputs.version }}
+        run: bash scripts-repo/.github/scripts/dispatch-example-sync.sh

@@ -1,3 +1,16 @@
+# Verifies that the packed ngx-mat-select-search npm tarball builds (AOT) and
+# passes runtime Playwright E2E tests across every supported Angular major version.
+#
+# How it works:
+# 1. `pack-library` builds and packs the candidate library into a .tgz artifact.
+# 2. `compat-test` checks out historical commits of `ngx-mat-select-search-example`
+#    (one per supported Angular major, pinned by full 40-char commit SHA), installs
+#    the candidate .tgz, runs a production AOT build, and executes the latest
+#    Playwright E2E suite against each built bundle.
+#
+# Security model:
+# - Runs strictly on `pull_request` (and maintainer `workflow_dispatch`) with
+#   `contents: read` and zero secrets.
 name: Angular Compatibility Matrix
 
 on:
@@ -9,6 +22,8 @@ on:
       - "package.json"
       - "ng-package.json"
       - "tsconfig*.json"
+      - ".github/workflows/compat-matrix.yml"
+      - ".github/scripts/**"
   workflow_dispatch:
 
 permissions:
@@ -29,11 +44,11 @@ jobs:
           cache: npm
 
       - name: Install dependencies and pack library
+        env:
+          OUTPUT_DIR: ${{ github.workspace }}/artifacts
         run: |
           npm ci
-          npm run build-lib
-          mkdir -p artifacts
-          (cd dist-lib && npm pack --pack-destination "$GITHUB_WORKSPACE/artifacts")
+          bash .github/scripts/pack-library.sh
 
       - name: Upload packed tarball
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -47,9 +62,11 @@ jobs:
     needs: pack-library
     runs-on: ubuntu-latest
     strategy:
+      # Run all Angular versions to completion so we see the full compatibility picture.
       fail-fast: false
       matrix:
         include:
+          # Full 40-char SHAs are required by actions/checkout for shallow ref fetches.
           - angular: "22"
             example_ref: "master"
             node_version: "24.x"
@@ -82,6 +99,8 @@ jobs:
           ref: ${{ matrix.example_ref }}
           path: example-app
 
+      # Always use the latest Playwright E2E suite from example `master` so all
+      # Angular versions are verified against the exact same behavioral assertions.
       - name: Checkout latest E2E suite from example repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,57 +108,40 @@ jobs:
           ref: master
           path: e2e-runner
 
+      - name: Checkout CI helper scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          path: scripts-repo
+
       - name: Download candidate tarball
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: compat-candidate-package
           path: candidate-pkg
 
+      # Match each historical Angular major with a Node.js version it supports.
       - name: Setup Node.js for Angular ${{ matrix.angular }}
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node_version }}
 
       - name: Install candidate tarball and build Angular ${{ matrix.angular }} app
-        working-directory: example-app
-        run: |
-          TGZ="$(ls "$GITHUB_WORKSPACE"/candidate-pkg/*.tgz | head -n 1)"
-          node -e "
-            const fs = require('fs');
-            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-            pkg.dependencies['ngx-mat-select-search'] = 'file:' + process.argv[1];
-            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2));
-          " "$TGZ"
-          rm -f package-lock.json
-          npm install --no-audit --no-fund
-          npm run build
+        env:
+          APP_DIR: ${{ github.workspace }}/example-app
+          TGZ_DIR: ${{ github.workspace }}/candidate-pkg
+          SCRIPTS_DIR: ${{ github.workspace }}/scripts-repo/.github/scripts
+        run: bash scripts-repo/.github/scripts/install-and-build-compat-app.sh
 
+      # Switch to Node 24 for the Playwright E2E runner and static-server.mjs.
       - name: Setup Node.js 24 for Playwright E2E runner
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.x"
 
-      - name: Run Playwright E2E against Angular ${{ matrix.angular }} build
-        working-directory: e2e-runner
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
-          SERVE_DIR="$GITHUB_WORKSPACE/example-app/${{ matrix.dist_dir }}"
-          node -e "
-            const http = require('node:http');
-            const fs = require('node:fs');
-            const path = require('node:path');
-            const distDir = process.argv[1];
-            const mime = { '.html':'text/html; charset=utf-8', '.js':'application/javascript; charset=utf-8', '.mjs':'application/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.ico':'image/x-icon', '.json':'application/json' };
-            http.createServer((req, res) => {
-              const u = (req.url || '/').split('?')[0];
-              let f = path.join(distDir, u === '/' ? 'index.html' : u);
-              if (!f.startsWith(distDir) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(distDir, 'index.html');
-              res.writeHead(200, { 'Content-Type': mime[path.extname(f)] || 'application/octet-stream' });
-              fs.createReadStream(f).pipe(res);
-            }).listen(4209, '127.0.0.1');
-          " "$SERVE_DIR" &
-          SERVER_PID=$!
-          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
-          sleep 1
-          BASE_URL="http://127.0.0.1:4209" npm run e2e
+      - name: Serve built app and run Playwright E2E (Angular ${{ matrix.angular }})
+        env:
+          SERVE_DIR: ${{ github.workspace }}/example-app/${{ matrix.dist_dir }}
+          E2E_DIR: ${{ github.workspace }}/e2e-runner
+          SCRIPTS_DIR: ${{ github.workspace }}/scripts-repo/.github/scripts
+        run: bash scripts-repo/.github/scripts/serve-and-run-e2e.sh

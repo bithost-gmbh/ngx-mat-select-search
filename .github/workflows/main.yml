@@ -1,3 +1,5 @@
+# Updates the Contributors table in README.md on pushes to `master`.
+# Runs only on `master` (maintainer-merged commits) with minimal `contents: write`.
 name: Contributors README
 
 on:

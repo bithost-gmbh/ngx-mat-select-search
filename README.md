@@ -660,10 +660,33 @@ Run `npm run build-lib` to build the library and generate an NPM package in `dis
 Releases are automated via GitHub Actions (`.github/workflows/release.yml`) and `release-please`:
 1. Pull request titles follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `feat!:`, etc.).
 2. `release-please` maintains a Release PR that updates `CHANGELOG.md`, `package.json`, `package-lock.json`, and `MatSelectSearchVersion`.
-3. The candidate tarball is automatically built into `ngx-mat-select-search-example`, deployed as an online GitHub Pages preview, and verified with Playwright E2E tests.
+3. The candidate tarball is automatically built into `ngx-mat-select-search-example`, deployed as an online GitHub Pages preview under `/prerelease/`, and verified with Playwright E2E tests.
 4. Merging the Release PR creates the GitHub Release and triggers an approval-gated npm publish via OIDC Trusted Publishing (`--provenance`), followed by an automatic sync PR in `ngx-mat-select-search-example`.
 
-See [AGENTS.md](AGENTS.md) for the full contributor, compatibility testing, and release setup guide.
+### Triggering a Preview Deployment for a Pull Request (Maintainers)
+To test any branch or pull request online without touching `/master/` or `/prerelease/`, trigger **Actions → Release & Preview → Run workflow** (on branch `master`):
+
+- **`mode`**: `preview`
+- **`ref`**: `pull/<PR_NUMBER>/head` (or any branch name, e.g. `feat/angular-22`)
+- **`subpath`**: leave empty to auto-derive `pr-<PR_NUMBER>` (when `ref` is `pull/<PR_NUMBER>/head`), or enter a custom lowercase slug such as `pr-657` *(never `master` or `prerelease`)*
+- **`deploy_main_demo`**: `true` (default) — deploys the main repo's demo app to `https://bithost-gmbh.github.io/ngx-mat-select-search/<subpath>/` while keeping `/` intact
+- **`deploy_example_app`**: `true` (default) — optionally also builds the PR's packed `.tgz` into `ngx-mat-select-search-example`, deploys it to `https://bithost-gmbh.github.io/ngx-mat-select-search-example/<subpath>/` (while keeping `/master/` intact), and runs live Playwright E2E against it
+
+Or via GitHub CLI:
+```bash
+gh workflow run release.yml \
+  -R bithost-gmbh/ngx-mat-select-search \
+  --ref master \
+  -f mode=preview \
+  -f ref=pull/657/head \
+  -f subpath=pr-657 \
+  -f deploy_main_demo=true \
+  -f deploy_example_app=true
+```
+
+> **Security note**: Only maintainers can trigger `workflow_dispatch` previews, and untrusted PR builds run in isolated jobs with zero secrets. Still review an external contributor's PR diff before deploying a preview to GitHub Pages.
+
+See [AGENTS.md](AGENTS.md) and [.github/scripts/README.md](.github/scripts/README.md) for the full contributor, compatibility testing, security model, and release setup guide.
 
 ### Running unit tests
 

@@ -51,10 +51,15 @@ Releases run entirely in GitHub Actions — **do not run `npm publish` from a lo
    - After `preview-and-e2e` passes for the release tag, `publish-npm` runs inside the `npm-publish` GitHub Environment (configured with required maintainer approval) on Node `24.x` (`npm >= 11.5.1`) with `id-token: write` and publishes the exact verified `.tgz` tarball using `npm publish <tgz> --provenance --access public` — **no static `NPM_TOKEN` secret is used**.
 4. **Post-Publish Example Repo Sync**
    - Once `publish-npm` succeeds, `sync-example-repo` triggers `sync-package.yml` in `ngx-mat-select-search-example` to open an automated, E2E-verified PR bumping `ngx-mat-select-search` to the newly published version (keeping StackBlitz up to date).
-5. **Manual Triggers (`workflow_dispatch` on `release.yml`)**
-   - `mode: preview` — build and deploy an online preview + E2E for any branch/ref without publishing.
+5. **Manual Triggers & PR Previews (`workflow_dispatch` on `release.yml`)**
+   - `mode: preview` — deploy a preview of any branch or PR (`ref: pull/<N>/head`, `subpath: pr-<N>`, leaving `/master/` and `/prerelease/` untouched):
+     - `deploy_main_demo: true` deploys the main repo demo to `https://bithost-gmbh.github.io/ngx-mat-select-search/<subpath>/` (preserving `/` from `master`).
+     - `deploy_example_app: true` also builds the candidate `.tgz` into `ngx-mat-select-search-example`, deploys it to `https://bithost-gmbh.github.io/ngx-mat-select-search-example/<subpath>/` (preserving `/master/`), and runs Playwright E2E against it.
    - `mode: publish` — verify and publish an existing tag/ref (supports custom `npm_tag`, e.g. `next` for prereleases).
    - `mode: release-please` — manually re-run `release-please`.
+6. **Workflow Scripts & Security Boundaries (`.github/scripts/`)**
+   - All non-trivial workflow shell/Node logic lives in `.github/scripts/` (documented in `.github/scripts/README.md`).
+   - Only maintainers are trusted: `pull_request` workflows run with `contents: read` and zero secrets, `pr-title.yml` never checks out PR code, and `release.yml` isolates untrusted ref builds (`build-candidate`, `build-main-preview`, zero secrets) from privileged jobs (`preview-and-e2e`, `publish-npm`, `sync-example-repo`), which check out `.github/scripts/` strictly from `master`.
 
 ## Angular Upgrades & Backwards Compatibility Testing
 
