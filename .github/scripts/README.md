@@ -8,7 +8,7 @@ This directory holds the shell and Node.js scripts used by `.github/workflows/*.
 
 1. **Zero secrets in jobs that execute PR code**:
    - `ci.yml` (`build-and-test`, `e2e-example`) and `compat-matrix.yml` run on `pull_request` with `contents: read` and zero secrets.
-   - `pr-title.yml` uses `pull_request_target` with `pull-requests: read` only and **never** checks out PR code or executes any repo script.
+   - `pr-title.yml` uses `pull_request` with `pull-requests: read` only and **never** checks out PR code or executes any repo script.
    - `release.yml` runs only on `push` to `master` and maintainer-triggered `workflow_dispatch`.
 2. **Job-level isolation in `release.yml`**:
    - If a maintainer triggers a `workflow_dispatch` preview for a community PR (`ref: pull/<N>/head`), the untrusted code is built **only** inside `build-candidate` and `build-main-preview` (separate VMs with `contents: read` and **no secrets**).
