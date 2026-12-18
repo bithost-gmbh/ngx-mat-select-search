@@ -28,7 +28,7 @@ if [ "${ONLINE_DEPLOYED:-false}" = "true" ]; then
     "${MAIN_PREVIEW_URL:+- **Main Repo Demo Preview**: ${MAIN_PREVIEW_URL}}" \
     "- **Status**: Unit tests, lint, tarball build, online preview deployment, and Playwright E2E all passed." \
     "" \
-    "Once you have verified the preview, merge this PR to create the GitHub Release and trigger the approval-gated npm publish.")"
+    "Once you have verified the preview, merge this PR to create the GitHub Release and trigger the approval-gated npm staged publish (requires 2FA approval on npmjs.com).")"
 else
   BODY="$(printf '%s\n' \
     "### Pre-release Verification Passed for \`ngx-mat-select-search@${VERSION}\` (Local E2E)" \
@@ -38,4 +38,5 @@ else
     "- **Note**: Configure the \`EXAMPLE_REPO_TOKEN\` secret to also deploy an online GitHub Pages preview in \`ngx-mat-select-search-example\` automatically.")"
 fi
 
-gh pr comment "$PR_NUMBER" --body "$BODY"
+REPO="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY must be set}"
+gh pr comment "$PR_NUMBER" -R "$REPO" --body "$BODY"

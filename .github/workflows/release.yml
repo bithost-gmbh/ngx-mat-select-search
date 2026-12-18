@@ -209,7 +209,7 @@ jobs:
   # 4a. Optional main-repo demo preview build (isolated VM, ZERO secrets):
   #     builds `/` from `master` + `/<subpath>/` from `target_ref` into one atomic artifact.
   build-main-preview:
-    name: Build Main Demo Preview (/${{ needs.resolve-target.outputs.subpath }}/)
+    name: Build Main Demo Preview
     needs: resolve-target
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'preview' && inputs.deploy_main_demo
     runs-on: ubuntu-latest
@@ -248,7 +248,7 @@ jobs:
 
   # 4b. Deploys the static main-repo preview artifact to GitHub Pages (executes zero repo code).
   deploy-main-preview:
-    name: Deploy Main Demo Preview (/${{ needs.resolve-target.outputs.subpath }}/)
+    name: Deploy Main Demo Preview
     needs: [resolve-target, build-main-preview]
     runs-on: ubuntu-latest
     permissions:
