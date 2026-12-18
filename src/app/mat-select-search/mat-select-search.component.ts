@@ -220,16 +220,16 @@ export class MatSelectSearchComponent implements OnInit, OnDestroy, ControlValue
   @Output() toggleAll = new EventEmitter<boolean>();
 
   /** Reference to the search input field */
-  @ViewChild('searchSelectInput', { read: ElementRef, static: true }) searchSelectInput: ElementRef;
+  @ViewChild('searchSelectInput', { read: ElementRef, static: true }) searchSelectInput!: ElementRef;
 
   /** Reference to the search input field */
-  @ViewChild('innerSelectSearch', { read: ElementRef, static: true }) innerSelectSearch: ElementRef;
+  @ViewChild('innerSelectSearch', { read: ElementRef, static: true }) innerSelectSearch!: ElementRef;
 
   /** Reference to custom search input clear icon */
-  @ContentChild(MatSelectSearchClearDirective) clearIcon: MatSelectSearchClearDirective;
+  @ContentChild(MatSelectSearchClearDirective) clearIcon?: MatSelectSearchClearDirective;
 
   /** Reference to custom no entries found element */
-  @ContentChild(MatSelectNoEntriesFoundDirective) noEntriesFound: MatSelectNoEntriesFoundDirective;
+  @ContentChild(MatSelectNoEntriesFoundDirective) noEntriesFound?: MatSelectNoEntriesFoundDirective;
 
   /** Current search value */
   get value(): string {
@@ -265,7 +265,7 @@ export class MatSelectSearchComponent implements OnInit, OnDestroy, ControlValue
   );
 
   /** Previously selected values when using <mat-select [multiple]="true">*/
-  private previousSelectedValues: any[];
+  private previousSelectedValues?: any[];
 
   public _formControl: FormControl<string> = new FormControl<string>('', {nonNullable: true});
 
@@ -282,7 +282,7 @@ export class MatSelectSearchComponent implements OnInit, OnDestroy, ControlValue
   private _onDestroy = new Subject<void>();
 
   /** Reference to active descendant for ARIA Support. */
-  private activeDescendant: HTMLElement;
+  private activeDescendant?: HTMLElement;
 
   /** Removes the panel-level keydown listener registered while the panel is open. */
   private _removePanelKeydownListener?: () => void;
