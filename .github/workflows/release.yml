@@ -135,6 +135,7 @@ jobs:
     outputs:
       target_ref: ${{ steps.resolve.outputs.target_ref }}
       subpath: ${{ steps.resolve.outputs.subpath }}
+      pr_number: ${{ steps.resolve.outputs.pr_number }}
     steps:
       - name: Checkout trusted scripts from master
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -330,6 +331,7 @@ jobs:
       pull-requests: write
     outputs:
       preview_url: ${{ steps.online-preview.outputs.preview_url }}
+      run_url: ${{ steps.online-preview.outputs.run_url }}
     steps:
       - name: Checkout trusted scripts from master
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -391,6 +393,41 @@ jobs:
           PREVIEW_URL: ${{ steps.online-preview.outputs.preview_url }}
           RUN_URL: ${{ steps.online-preview.outputs.run_url }}
         run: bash scripts-repo/.github/scripts/comment-release-pr.sh
+
+  # 5b. When a maintainer runs manual `mode: preview` for a PR (`pull/<N>/head`),
+  #     automatically post/update the clickable preview link(s) directly on that PR.
+  comment-pr-preview:
+    name: Comment Preview Links on PR
+    needs: [resolve-target, deploy-main-preview, preview-and-e2e]
+    if: |
+      always() &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.mode == 'preview' &&
+      needs.resolve-target.outputs.pr_number != '' &&
+      (needs.deploy-main-preview.result == 'success' || needs.preview-and-e2e.result == 'success') &&
+      needs.deploy-main-preview.result != 'failure' &&
+      needs.preview-and-e2e.result != 'failure'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout trusted scripts from master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          sparse-checkout: .github/scripts
+          path: scripts-repo
+          persist-credentials: false
+
+      - name: Post or update preview links on PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ needs.resolve-target.outputs.pr_number }}
+          MAIN_PREVIEW_URL: ${{ needs.deploy-main-preview.outputs.preview_url }}
+          EXAMPLE_PREVIEW_URL: ${{ needs.preview-and-e2e.outputs.preview_url }}
+          EXAMPLE_RUN_URL: ${{ needs.preview-and-e2e.outputs.run_url }}
+        run: bash scripts-repo/.github/scripts/comment-pr-preview.sh
 
   # 6. Approval-gated npm staging using stage-only OIDC Trusted Publishing (no NPM_TOKEN).
   #    Runs ONLY after a GitHub Release is cut (or explicit maintainer `mode: publish`),
