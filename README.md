@@ -661,7 +661,7 @@ Releases are automated via GitHub Actions (`.github/workflows/release.yml`) and 
 1. Pull request titles follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `feat!:`, etc.).
 2. `release-please` maintains a Release PR that updates `CHANGELOG.md`, `package.json`, `package-lock.json`, and `MatSelectSearchVersion`.
 3. The candidate tarball is automatically built into `ngx-mat-select-search-example`, deployed as an online GitHub Pages preview under `/prerelease/`, and verified with Playwright E2E tests.
-4. Merging the Release PR creates the GitHub Release and triggers an approval-gated npm publish via OIDC Trusted Publishing (`--provenance`), followed by an automatic sync PR in `ngx-mat-select-search-example`.
+4. Merging the Release PR creates the GitHub Release and triggers `publish-npm` inside the approval-gated `npm-publish` environment, which stages the verified tarball on npm via stage-only OIDC Trusted Publishing (`npm stage publish --provenance`). A maintainer then approves the staged version with 2FA on `npmjs.com` (Staged Packages tab) to make it live, and can optionally trigger `mode: sync-example` to open an automated sync PR in `ngx-mat-select-search-example`.
 
 ### Triggering a Preview Deployment for a Pull Request (Maintainers)
 To test any branch or pull request online without touching `/master/` or `/prerelease/`, trigger **Actions → Release & Preview → Run workflow** (on branch `master`):

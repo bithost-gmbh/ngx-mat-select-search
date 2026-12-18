@@ -9,9 +9,11 @@
 #     3. `preview-and-e2e` deploys the candidate `.tgz` into `ngx-mat-select-search-example`
 #        at `/prerelease/`, runs live Playwright E2E, and comments on the Release PR.
 #     4. After merging the Release PR, `publish-npm` pauses at the `npm-publish`
-#        GitHub Environment for maintainer approval, then publishes via npm OIDC
-#        Trusted Publishing (`--provenance`, no static NPM_TOKEN), and
-#        `sync-example-repo` opens a PR updating StackBlitz.
+#        GitHub Environment for maintainer approval, then stages the tarball via
+#        stage-only npm OIDC Trusted Publishing (`npm stage publish --provenance`,
+#        no static NPM_TOKEN). The maintainer then approves the staged version
+#        with 2FA on npmjs.com (or `npm stage approve`), and can optionally run
+#        `mode: sync-example` to open a PR updating StackBlitz.
 #
 # - Manual `workflow_dispatch` (`mode: preview`):
 #     Lets a maintainer deploy a preview of ANY branch/PR (e.g. `ref: pull/657/head`,
@@ -38,7 +40,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Workflow mode: release-please (normal), preview (deploy PR/branch preview), or publish (verify & publish a tag)"
+        description: "Workflow mode: preview (PR/branch preview), release-please, publish (verify & stage on npm), or sync-example (PR example repo after npm 2FA approval)"
         required: true
         default: "preview"
         type: choice
@@ -46,8 +48,9 @@ on:
           - preview
           - release-please
           - publish
+          - sync-example
       ref:
-        description: "Git ref to test/publish (branch, tag, SHA, or pull/<PR#>/head; defaults to master)"
+        description: "Git ref to test/stage (branch, tag, SHA, or pull/<PR#>/head; for sync-example, optional semver defaulting to master package.json)"
         required: false
         default: ""
         type: string
@@ -343,11 +346,13 @@ jobs:
           RUN_URL: ${{ steps.online-preview.outputs.run_url }}
         run: bash scripts-repo/.github/scripts/comment-release-pr.sh
 
-  # 6. Approval-gated npm publish using OIDC Trusted Publishing (no NPM_TOKEN).
+  # 6. Approval-gated npm staging using stage-only OIDC Trusted Publishing (no NPM_TOKEN).
   #    Runs ONLY after a GitHub Release is cut (or explicit maintainer `mode: publish`),
   #    and is further restricted by the `npm-publish` environment (`master` + required reviewer).
+  #    The tarball is uploaded to npm's staging queue (`npm stage publish`) and stays
+  #    non-public until a maintainer approves it with 2FA on npmjs.com or via `npm stage approve`.
   publish-npm:
-    name: Publish to npm (OIDC Trusted Publishing)
+    name: Stage on npm (OIDC Trusted Publishing)
     needs: [release-please, build-candidate, preview-and-e2e]
     if: |
       always() &&
@@ -373,8 +378,8 @@ jobs:
 
       # IMPORTANT: Do NOT set `registry-url` here; actions/setup-node would write a
       # placeholder NODE_AUTH_TOKEN into .npmrc that interferes with npm OIDC auth.
-      # Node 24.x bundles npm >= 11.5.1 required for Trusted Publishing.
-      - name: Setup Node.js 24 (includes npm >= 11.5.1 for OIDC Trusted Publishing)
+      # Node 24.x bundles npm >= 11.15.0 required for `npm stage publish` + OIDC.
+      - name: Setup Node.js 24 (includes npm >= 11.15.0 for staged OIDC publishing)
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.x"
@@ -385,7 +390,7 @@ jobs:
           name: release-package
           path: release-package
 
-      - name: Verify tarball and publish to npm with provenance
+      - name: Verify tarball and stage on npm with provenance
         env:
           PACKAGE_DIR: ${{ github.workspace }}/release-package
           SCRIPTS_DIR: ${{ github.workspace }}/scripts-repo/.github/scripts
@@ -393,23 +398,26 @@ jobs:
           NPM_TAG: ${{ inputs.npm_tag || 'latest' }}
         run: bash scripts-repo/.github/scripts/publish-npm.sh
 
-  # 7. After a successful npm publish, open an E2E-verified PR in the example repo
-  #    to bump ngx-mat-select-search and keep the StackBlitz demo current.
+  # 7. After approving a staged release with 2FA on npmjs.com, a maintainer can run
+  #    `mode: sync-example` to open an E2E-verified PR updating StackBlitz in the example repo.
   sync-example-repo:
     name: Open Sync PR in Example Repository
-    needs: [build-candidate, publish-npm]
-    if: needs.publish-npm.result == 'success'
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'sync-example'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout trusted scripts from master
+      - name: Checkout trusted scripts and package.json from master
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: master
-          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/scripts
+            package.json
           path: scripts-repo
 
       - name: Trigger sync-package workflow in ngx-mat-select-search-example
         env:
           EXAMPLE_REPO_TOKEN: ${{ secrets.EXAMPLE_REPO_TOKEN }}
-          VERSION: ${{ needs.build-candidate.outputs.version }}
+          VERSION: ${{ inputs.ref }}
+          PACKAGE_JSON: ${{ github.workspace }}/scripts-repo/package.json
         run: bash scripts-repo/.github/scripts/dispatch-example-sync.sh
