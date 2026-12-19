@@ -10,7 +10,7 @@ Structured runbook for maintaining `bithost-gmbh/ngx-mat-select-search` and its 
 ## Non-Negotiable Rules
 
 1. **Confirm before GitHub writes**: Never merge PRs, post PR comments (including `/preview`), approve runs, close PRs, trigger workflows, or modify repo settings without explicit user confirmation.
-2. **Only maintainers are trusted**: External fork PRs are untrusted code. Always inspect diffs before recommending CI approval (`all_external_contributors`) or a `/preview` deployment.
+2. **Only maintainers are trusted**: External fork PRs are untrusted code. Always inspect diffs before recommending CI approval (for brand-new GitHub accounts held by `first_time_contributors_new_to_github`) or a `/preview` deployment.
 3. **Never run `npm publish` locally**: Releases run exclusively through GitHub Actions stage-only OIDC Trusted Publishing (`npm stage publish --provenance`) + maintainer 2FA approval on `npmjs.com`.
 4. **Never rewrite `master` history in `ngx-mat-select-search-example`**: Historical SHAs (`31ecf7c`–`59948ee`) are referenced directly by `.github/workflows/compat-matrix.yml` for Angular 17–21 compatibility tests.
 5. **Preserve `// x-release-please-version`**: Keep the trailing comment on `MatSelectSearchVersion` in `src/app/mat-select-search/ngx-mat-select-search.module.ts`.
@@ -30,7 +30,7 @@ When asked to review an open PR (`gh pr view <N> -R bithost-gmbh/ngx-mat-select-
    - If `package.json` changed, verify `peerDependencies["@angular/material"]` was not wiped or narrowed unintentionally.
    - Check unit test coverage in `src/app/mat-select-search/mat-select-search.component.spec.ts`.
 3. **CI & Compatibility status**:
-   - External fork PRs require maintainer approval on GitHub before CI runs.
+   - Unprivileged CI (`pull_request`, `contents: read`, zero secrets) auto-runs for existing GitHub accounts (`first_time_contributors_new_to_github`); brand-new GitHub accounts require maintainer approval before CI runs.
    - Confirm required checks pass: `Validate Conventional Commit PR title`, `Lint, Unit Tests, and Build`, `E2E Test in Example App`, plus `Angular 17`–`22` in `Angular Compatibility Matrix` whenever library/config files change.
 4. **Merge discipline**:
    - Confirm the PR title follows Conventional Commits (`fix:` -> patch, `feat:` -> minor, `feat!:` / `BREAKING CHANGE:` -> major; `chore:`/`ci:`/`docs:`/`refactor:`/`test:` omitted from `CHANGELOG.md`).

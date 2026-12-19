@@ -20,9 +20,7 @@ npm run build-lib          # Build partial-Ivy npm package into dist-lib/
 ## Pull Requests & External Contributions
 
 1. **Conventional Commit PR titles are enforced** by `.github/workflows/pr-title.yml` (`feat:`, `fix:`, `perf:`, `revert:`, `docs:`, `chore:`, `refactor:`, `test:`, `build:`, `ci:`).
-2. **External fork PR approval**: GitHub Actions is configured to require maintainer approval (`all_external_contributors`) before running CI on external fork PRs.
-   - First inspect the PR diff, then click **Approve and run** on the PR's GitHub Actions banner.
-   - CI then runs `Lint, Unit Tests, and Build`, `E2E Test in Example App`, `Validate Conventional Commit PR title`, and (when library/config files change) the **Angular 17–22 Compatibility Matrix** in read-only, zero-secret VMs.
+2. **External fork PR CI**: GitHub Actions uses `first_time_contributors_new_to_github` fork PR approval — existing GitHub users get automatic unprivileged CI (`Lint, Unit Tests, and Build`, `E2E Test in Example App`, `Validate Conventional Commit PR title`, and the **Angular 17–22 Compatibility Matrix** in read-only, zero-secret VMs); only brand-new GitHub accounts require a maintainer to inspect the diff and click **Approve and run**. Privileged flows (`/preview`, Pages deploys, and releases) always remain strictly maintainer-only.
 3. **Prefer squash-merge** so `master` commit history stays clean for automatic changelog generation:
    - `fix:` -> patch bump (`x.y.Z`)
    - `feat:` -> minor bump (`x.Y.0`)
@@ -104,4 +102,4 @@ This repository ships an Antigravity skill at [`.agents/skills/ngx-mat-select-se
 
 - `.github/dependabot.yml` groups minor/patch updates with `versioning-strategy: increase` (updating both `package.json` and `package-lock.json`).
 - `.github/workflows/dependabot-triage.yml` automatically closes failing `dependabot[bot]` PRs so only green updates reach your inbox.
-- Both repositories enforce `default_workflow_permissions: read`, full 40-char SHA action pinning (`sha_pinning_required`), secret scanning + push protection, `master` branch protection, and `all_external_contributors` fork PR approval.
+- Both repositories enforce `default_workflow_permissions: read`, full 40-char SHA action pinning (`sha_pinning_required`), secret scanning + push protection, strict `master` branch protection (`enforce_admins`, linear history, PR + required GitHub Actions checks), and `first_time_contributors_new_to_github` fork PR approval (with `/preview`, Pages deploys, and releases restricted strictly to maintainers).
