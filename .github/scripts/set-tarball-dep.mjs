@@ -8,16 +8,29 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { sanitizeFilePath } from './sanitize.mjs';
 
-const [pkgPath, tgzPath] = process.argv.slice(2);
-if (!pkgPath || !tgzPath) {
+const [rawPkgPath, rawTgzPath] = process.argv.slice(2);
+if (!rawPkgPath || !rawTgzPath) {
   console.error('Usage: node set-tarball-dep.mjs <package-json-path> <tarball-path>');
   process.exit(1);
 }
 
-const resolvedPkg = path.resolve(pkgPath);
-const resolvedTgz = path.resolve(tgzPath);
-if (!fs.existsSync(resolvedTgz)) {
+const pkgPath = sanitizeFilePath(rawPkgPath, 'package-json-path');
+const tgzPath = sanitizeFilePath(rawTgzPath, 'tarball-path');
+
+const resolvedPkg = sanitizeFilePath(path.resolve(pkgPath), 'resolved package-json-path');
+const resolvedTgz = sanitizeFilePath(path.resolve(tgzPath), 'resolved tarball-path');
+
+if (path.basename(resolvedPkg) !== 'package.json') {
+  console.error('Refusing target file that is not package.json');
+  process.exit(1);
+}
+if (!resolvedTgz.endsWith('.tgz')) {
+  console.error('Refusing tarball path that does not end with .tgz');
+  process.exit(1);
+}
+if (!fs.existsSync(resolvedTgz) || !fs.statSync(resolvedTgz).isFile()) {
   console.error(`Tarball not found: ${resolvedTgz}`);
   process.exit(1);
 }

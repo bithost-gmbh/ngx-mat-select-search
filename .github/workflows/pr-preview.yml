@@ -91,12 +91,22 @@ jobs:
           path: candidate-app
           persist-credentials: false
 
+      - name: Checkout trusted scripts from master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          sparse-checkout: .github/scripts
+          path: scripts-repo
+          persist-credentials: false
+
       - name: Verify checked-out commit matches authorized SHA
         working-directory: candidate-app
         env:
           EXPECTED_SHA: ${{ needs.authorize.outputs.target_sha }}
         run: |
-          ACTUAL_SHA="$(git rev-parse HEAD)"
+          source "${GITHUB_WORKSPACE}/scripts-repo/.github/scripts/sanitize.sh"
+          EXPECTED_SHA="$(sanitize_hex_sha "$EXPECTED_SHA" "EXPECTED_SHA")"
+          ACTUAL_SHA="$(sanitize_hex_sha "$(git rev-parse HEAD)" "ACTUAL_SHA")"
           if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
             echo "::error::PR head changed after /preview was authorized (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA})"
             exit 1
@@ -112,6 +122,8 @@ jobs:
         env:
           SUBPATH: ${{ needs.authorize.outputs.subpath }}
         run: |
+          source "${GITHUB_WORKSPACE}/scripts-repo/.github/scripts/sanitize.sh"
+          SUBPATH="$(sanitize_subpath "$SUBPATH" "SUBPATH")"
           npm ci
           npm run build -- --progress=false --base-href="/ngx-mat-select-search/${SUBPATH}/"
 

@@ -9,21 +9,25 @@
 #   PORT         - Local port to bind (default: 4209)
 set -euo pipefail
 
-SERVE_DIR="${SERVE_DIR:?SERVE_DIR must be set}"
-E2E_DIR="${E2E_DIR:?E2E_DIR must be set}"
-SCRIPTS_DIR="${SCRIPTS_DIR:?SCRIPTS_DIR must be set}"
-PORT="${PORT:-4209}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=.github/scripts/sanitize.sh
+source "${SCRIPT_DIR}/sanitize.sh"
+
+SERVE_DIR="$(sanitize_path "${SERVE_DIR:?SERVE_DIR must be set}" "SERVE_DIR")"
+E2E_DIR="$(sanitize_path "${E2E_DIR:?E2E_DIR must be set}" "E2E_DIR")"
+SCRIPTS_DIR="$(sanitize_path "${SCRIPTS_DIR:?SCRIPTS_DIR must be set}" "SCRIPTS_DIR")"
+PORT="$(sanitize_port "${PORT:-4209}" "PORT")"
 
 if [ ! -f "${SERVE_DIR}/index.html" ]; then
   echo "::error::Expected built index.html in ${SERVE_DIR}"
   exit 1
 fi
 
-cd "$E2E_DIR"
+cd -- "$E2E_DIR"
 npm ci
 npx playwright install --with-deps chromium
 
-node "${SCRIPTS_DIR}/static-server.mjs" "$SERVE_DIR" "$PORT" &
+node -- "${SCRIPTS_DIR}/static-server.mjs" "$SERVE_DIR" "$PORT" &
 SERVER_PID=$!
 trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
 

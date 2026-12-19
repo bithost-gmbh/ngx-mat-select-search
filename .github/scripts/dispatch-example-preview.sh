@@ -7,7 +7,8 @@
 #   EXAMPLE_REPO_TOKEN - Fine-grained PAT scoped to ngx-mat-select-search-example
 #                        (if unset, exits 0 with online_deployed=false so local fallback runs)
 #   LIB_REF            - Git ref (branch/tag/SHA) of ngx-mat-select-search to pack and test
-#   EXPECTED_VERSION   - Expected package version to assert in the deployed UI
+#   EXPECTED_SHA       - Optional 40-char commit SHA of LIB_REF for TOCTOU verification
+#   EXPECTED_VERSION   - Optional expected package version to assert in the deployed UI
 #   SUBPATH            - Preview subpath on GitHub Pages (default: 'prerelease')
 #   GITHUB_OUTPUT      - Receives `online_deployed`, `preview_url`, `run_url`
 #
@@ -17,37 +18,47 @@
 #   EXAMPLE_REPO_TOKEN.
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=.github/scripts/sanitize.sh
+source "${SCRIPT_DIR}/sanitize.sh"
+
+OUTPUT_FILE=""
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+  OUTPUT_FILE="$(sanitize_path "$GITHUB_OUTPUT" "GITHUB_OUTPUT")"
+fi
+
 if [ -z "${EXAMPLE_REPO_TOKEN:-}" ]; then
-  echo "online_deployed=false" >> "${GITHUB_OUTPUT:-/dev/null}"
+  if [ -n "$OUTPUT_FILE" ]; then
+    echo "online_deployed=false" >> "$OUTPUT_FILE"
+  fi
   echo "::notice::EXAMPLE_REPO_TOKEN is not configured; falling back to local Playwright E2E."
   exit 0
 fi
 
-LIB_REF="${LIB_REF:?LIB_REF must be set}"
-EXPECTED_SHA="${EXPECTED_SHA:-}"
-EXPECTED_VERSION="${EXPECTED_VERSION:-}"
-SUBPATH="${SUBPATH:-prerelease}"
+LIB_REF="$(sanitize_git_ref "${LIB_REF:?LIB_REF must be set}" "LIB_REF")"
 
-if [ -n "$EXPECTED_SHA" ] && ! [[ "$EXPECTED_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
-  echo "::error::Invalid EXPECTED_SHA '$EXPECTED_SHA'"
-  exit 1
+EXPECTED_SHA_CLEAN=""
+if [ -n "${EXPECTED_SHA:-}" ]; then
+  EXPECTED_SHA_CLEAN="$(sanitize_hex_sha "$EXPECTED_SHA" "EXPECTED_SHA")"
 fi
 
-if ! [[ "$SUBPATH" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || [ "$SUBPATH" = "master" ]; then
-  echo "::error::Invalid preview subpath '$SUBPATH'"
-  exit 1
+EXPECTED_VERSION_CLEAN=""
+if [ -n "${EXPECTED_VERSION:-}" ]; then
+  EXPECTED_VERSION_CLEAN="$(sanitize_semver "$EXPECTED_VERSION" "EXPECTED_VERSION")"
 fi
+
+SUBPATH="$(sanitize_subpath "${SUBPATH:-prerelease}" "SUBPATH")"
 
 export GH_TOKEN="$EXAMPLE_REPO_TOKEN"
-EXAMPLE_REPO="bithost-gmbh/ngx-mat-select-search-example"
+EXAMPLE_REPO="$(sanitize_repo_slug "bithost-gmbh/ngx-mat-select-search-example" "EXAMPLE_REPO")"
 STARTED_AT="$(date -u -d '5 seconds ago' +%Y-%m-%dT%H:%M:%SZ)"
 
 gh workflow run preview-and-e2e.yml \
   -R "$EXAMPLE_REPO" \
   --ref master \
   -f lib_ref="$LIB_REF" \
-  -f expected_sha="$EXPECTED_SHA" \
-  -f expected_version="$EXPECTED_VERSION" \
+  -f expected_sha="$EXPECTED_SHA_CLEAN" \
+  -f expected_version="$EXPECTED_VERSION_CLEAN" \
   -f subpath="$SUBPATH" \
   -f deploy_pages=true
 
@@ -55,9 +66,11 @@ gh workflow run preview-and-e2e.yml \
 RUN_ID=""
 for _ in $(seq 1 24); do
   sleep 5
-  RUN_ID="$(gh api "repos/${EXAMPLE_REPO}/actions/workflows/preview-and-e2e.yml/runs?event=workflow_dispatch&per_page=10" \
-    --jq ".workflow_runs[] | select(.created_at >= \"${STARTED_AT}\") | .id" | head -n 1 || true)"
-  if [ -n "$RUN_ID" ]; then
+  RAW_RUN_ID="$(gh api --jq ".workflow_runs[] | select(.created_at >= \"${STARTED_AT}\") | .id" \
+    -- "repos/${EXAMPLE_REPO}/actions/workflows/preview-and-e2e.yml/runs?event=workflow_dispatch&per_page=10" \
+    | head -n 1 || true)"
+  if [ -n "$RAW_RUN_ID" ]; then
+    RUN_ID="$(sanitize_digits "$RAW_RUN_ID" "RUN_ID" 1 20 true)"
     break
   fi
 done
@@ -67,24 +80,26 @@ if [ -z "$RUN_ID" ]; then
   exit 1
 fi
 
-RUN_URL="https://github.com/${EXAMPLE_REPO}/actions/runs/${RUN_ID}"
-PREVIEW_URL="https://bithost-gmbh.github.io/ngx-mat-select-search-example/${SUBPATH}/"
+RUN_URL="$(sanitize_https_url "https://github.com/${EXAMPLE_REPO}/actions/runs/${RUN_ID}" "RUN_URL" "github.com")"
+PREVIEW_URL="$(sanitize_https_url "https://bithost-gmbh.github.io/ngx-mat-select-search-example/${SUBPATH}/" "PREVIEW_URL" "bithost-gmbh.github.io")"
 echo "Triggered preview run: ${RUN_URL}"
 
-if [ -n "${GITHUB_OUTPUT:-}" ]; then
+if [ -n "$OUTPUT_FILE" ]; then
   {
     echo "run_url=${RUN_URL}"
     echo "preview_url=${PREVIEW_URL}"
-  } >> "$GITHUB_OUTPUT"
+  } >> "$OUTPUT_FILE"
 fi
 
 # Poll until completion (up to 15 minutes)
 STATUS=""
 CONCLUSION=""
 for _ in $(seq 1 90); do
-  INFO="$(gh api "repos/${EXAMPLE_REPO}/actions/runs/${RUN_ID}" --jq '{status, conclusion}')"
-  STATUS="$(echo "$INFO" | jq -r .status)"
-  CONCLUSION="$(echo "$INFO" | jq -r .conclusion)"
+  INFO="$(gh api --jq '{status, conclusion}' -- "repos/${EXAMPLE_REPO}/actions/runs/${RUN_ID}")"
+  RAW_STATUS="$(printf '%s' "$INFO" | jq -r '.status // "unknown"')"
+  RAW_CONCLUSION="$(printf '%s' "$INFO" | jq -r '.conclusion // "null"')"
+  STATUS="$(sanitize_copy_allowed "$RAW_STATUS" 'a-z_' "run_status" 1 32)"
+  CONCLUSION="$(sanitize_copy_allowed "$RAW_CONCLUSION" 'a-z_' "run_conclusion" 1 32)"
   echo "Preview run status: ${STATUS} (conclusion: ${CONCLUSION})"
   if [ "$STATUS" = "completed" ]; then
     break
@@ -97,6 +112,6 @@ if [ "$STATUS" != "completed" ] || [ "$CONCLUSION" != "success" ]; then
   exit 1
 fi
 
-if [ -n "${GITHUB_OUTPUT:-}" ]; then
-  echo "online_deployed=true" >> "$GITHUB_OUTPUT"
+if [ -n "$OUTPUT_FILE" ]; then
+  echo "online_deployed=true" >> "$OUTPUT_FILE"
 fi

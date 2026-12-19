@@ -7,34 +7,42 @@
  *   - pr_version: semver extracted from the release PR title (if present)
  *
  * Security:
- *   Validates every extracted value against strict allowlists before writing
- *   to GITHUB_OUTPUT so downstream steps cannot receive unexpected newlines or
- *   control characters.
+ *   Reconstructs every extracted value strictly via copy-by-allowlist (`sanitize.mjs`)
+ *   before writing to GITHUB_OUTPUT so downstream steps cannot receive unexpected
+ *   newlines, NUL bytes, or control characters.
  */
 import fs from 'node:fs';
+import {
+  sanitizeDigits,
+  sanitizeFilePath,
+  sanitizeGitRef,
+  sanitizeSemver,
+} from './sanitize.mjs';
 
-const outputFile = process.env['GITHUB_OUTPUT'];
-if (!outputFile) {
-  console.error('GITHUB_OUTPUT is not set');
-  process.exit(1);
-}
-
+const outputFile = sanitizeFilePath(process.env['GITHUB_OUTPUT'] || '', 'GITHUB_OUTPUT');
 const raw = process.env['PR_JSON'] || '{}';
 const pr = JSON.parse(raw);
 const lines = [];
 
-if (typeof pr.headBranchName === 'string' && /^[A-Za-z0-9._/-]+$/.test(pr.headBranchName) && !pr.headBranchName.startsWith('-')) {
-  lines.push(`pr_branch=${pr.headBranchName}`);
+if (typeof pr.headBranchName === 'string' && pr.headBranchName.length > 0) {
+  const cleanBranch = sanitizeGitRef(pr.headBranchName, 'pr.headBranchName');
+  lines.push(`pr_branch=${cleanBranch}`);
 }
 
 if (typeof pr.number === 'number' && Number.isInteger(pr.number) && pr.number > 0) {
-  lines.push(`pr_number=${pr.number}`);
+  const cleanNumber = sanitizeDigits(String(pr.number), 'pr.number', {
+    minLen: 1,
+    maxLen: 10,
+    positive: true,
+  });
+  lines.push(`pr_number=${cleanNumber}`);
 }
 
-if (typeof pr.title === 'string') {
-  const match = pr.title.match(/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/);
+if (typeof pr.title === 'string' && !pr.title.includes('\0')) {
+  const match = pr.title.match(/([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)/);
   if (match) {
-    lines.push(`pr_version=${match[1]}`);
+    const cleanVersion = sanitizeSemver(match[1], 'pr_version', { allowBuild: false });
+    lines.push(`pr_version=${cleanVersion}`);
   }
 }
 

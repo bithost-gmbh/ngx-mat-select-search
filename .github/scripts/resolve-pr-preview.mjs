@@ -13,6 +13,8 @@
  *     startup by the repository GitHub Actions Policy (`Settings -> Actions -> Policies`),
  *     with `user.type == 'User'` and `author_association` defense-in-depth in
  *     `.github/workflows/pr-preview.yml`.
+ *   - Reconstructs every input via copy-by-allowlist (`sanitize.mjs`) before use
+ *     in `gh api` paths, logs, or `GITHUB_OUTPUT`.
  *   - Pins the PR's exact 40-char `head.sha` at comment time so downstream
  *     checkout verifies `git rev-parse HEAD == target_sha` BEFORE `npm ci`
  *     (prevents TOCTOU force-push attacks).
@@ -28,58 +30,103 @@
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import {
+  CHAR_MAPS,
+  copyAllowedChars,
+  sanitizeDigits,
+  sanitizeFilePath,
+  sanitizeGitRef,
+  sanitizeHexSha,
+  sanitizeRepoSlug,
+  sanitizeSubpath,
+} from './sanitize.mjs';
 
-const repo = process.env['REPOSITORY'] || '';
-const prNumber = process.env['PR_NUMBER'] || '';
-const commentId = process.env['COMMENT_ID'] || '';
-const commentBody = (process.env['COMMENT_BODY'] || '').trim();
-const outputFile = process.env['GITHUB_OUTPUT'];
+const rawRepo = process.env['REPOSITORY'] || '';
+const rawPrNumber = process.env['PR_NUMBER'] || '';
+const rawCommentId = process.env['COMMENT_ID'] || '';
+const rawCommentBody = process.env['COMMENT_BODY'] || '';
+const rawOutputFile = process.env['GITHUB_OUTPUT'] || '';
 
-if (!outputFile) {
-  console.error('GITHUB_OUTPUT must be set');
-  process.exit(1);
-}
+const outputFile = sanitizeFilePath(rawOutputFile, 'GITHUB_OUTPUT');
+const repo = sanitizeRepoSlug(rawRepo, 'REPOSITORY');
+const prNumber = sanitizeDigits(rawPrNumber, 'PR_NUMBER', {
+  minLen: 1,
+  maxLen: 10,
+  positive: true,
+});
+const commentId = rawCommentId
+  ? sanitizeDigits(rawCommentId, 'COMMENT_ID', { minLen: 1, maxLen: 20, positive: true })
+  : '';
 
+const OUTPUT_KEY_MAP = CHAR_MAPS.SUBPATH_LOWER;
 const writeOutputs = (map) => {
-  const lines = Object.entries(map).map(([k, v]) => `${k}=${v}`);
+  const lines = Object.entries(map).map(([k, v]) => {
+    const cleanKey = copyAllowedChars(k, OUTPUT_KEY_MAP, { name: 'output_key', maxLen: 64 });
+    const val = String(v);
+    if (val.includes('\0') || val.includes('\r') || val.includes('\n')) {
+      throw new Error(`Invalid output value for '${cleanKey}': contains control characters`);
+    }
+    return `${cleanKey}=${val}`;
+  });
   fs.appendFileSync(outputFile, `${lines.join('\n')}\n`);
 };
 
-if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) || !/^[0-9]+$/.test(prNumber)) {
-  console.error(`Invalid REPOSITORY ('${repo}') or PR_NUMBER ('${prNumber}')`);
-  process.exit(1);
-}
+/**
+ * Parses the first line of the comment strictly into `{ matched, deployExample }`
+ * without interpolating untrusted comment text.
+ */
+const parsePreviewCommand = (body) => {
+  if (typeof body !== 'string' || body.includes('\0')) {
+    return { matched: false, deployExample: false };
+  }
+  const trimmed = body.trim();
+  const nlIndex = trimmed.search(/[\r\n]/);
+  const firstLine = (nlIndex === -1 ? trimmed : trimmed.slice(0, nlIndex)).trim();
+  if (firstLine.length === 0 || firstLine.length > 64) {
+    return { matched: false, deployExample: false };
+  }
+  const tokens = firstLine.split(/[ \t]+/);
+  if (tokens.length < 1 || tokens.length > 2) {
+    return { matched: false, deployExample: false };
+  }
+  if (tokens[0].toLowerCase() !== '/preview') {
+    return { matched: false, deployExample: false };
+  }
+  if (tokens.length === 1) {
+    return { matched: true, deployExample: false };
+  }
+  const arg = tokens[1].toLowerCase();
+  if (arg === '--with-example' || arg === 'example') {
+    return { matched: true, deployExample: true };
+  }
+  return { matched: false, deployExample: false };
+};
 
-const firstLine = commentBody.split(/\r?\n/, 1)[0].trim();
-const cmdMatch = firstLine.match(/^\/preview(?:\s+(--with-example|example))?$/i);
-if (!cmdMatch) {
+const cmd = parsePreviewCommand(rawCommentBody);
+if (!cmd.matched) {
   console.log('Comment does not match `/preview` command; ignoring.');
   writeOutputs({ authorized: 'false' });
   process.exit(0);
 }
 
-const deployExample = Boolean(cmdMatch[1]);
+const deployExample = cmd.deployExample;
 
 const prRaw = execFileSync(
   'gh',
-  ['api', `repos/${repo}/pulls/${prNumber}`, '-H', 'Accept: application/vnd.github+json'],
+  ['api', '-H', 'Accept: application/vnd.github+json', '--', `repos/${repo}/pulls/${prNumber}`],
   { encoding: 'utf8' }
 );
 const pr = JSON.parse(prRaw);
 
 if (pr.state !== 'open') {
-  console.log(`PR #${prNumber} is not open (state=${pr.state}); ignoring /preview.`);
+  console.log(`PR #${prNumber} is not open; ignoring /preview.`);
   writeOutputs({ authorized: 'false' });
   process.exit(0);
 }
 
-const targetSha = pr.head && pr.head.sha ? String(pr.head.sha) : '';
-if (!/^[0-9a-f]{40}$/i.test(targetSha)) {
-  console.error(`Invalid PR head SHA: '${targetSha}'`);
-  process.exit(1);
-}
+const targetSha = sanitizeHexSha(pr.head && pr.head.sha ? String(pr.head.sha) : '', 'pr.head.sha');
 
-if (/^[0-9]+$/.test(commentId)) {
+if (commentId) {
   try {
     execFileSync(
       'gh',
@@ -87,9 +134,10 @@ if (/^[0-9]+$/.test(commentId)) {
         'api',
         '-X',
         'POST',
-        `repos/${repo}/issues/comments/${commentId}/reactions`,
         '-f',
         'content=eyes',
+        '--',
+        `repos/${repo}/issues/comments/${commentId}/reactions`,
       ],
       { stdio: 'ignore' }
     );
@@ -98,7 +146,9 @@ if (/^[0-9]+$/.test(commentId)) {
   }
 }
 
-const subpath = `pr-${prNumber}`;
+const targetRef = sanitizeGitRef(`refs/pull/${prNumber}/head`, 'target_ref');
+const subpath = sanitizeSubpath(`pr-${prNumber}`, 'subpath', { lowercaseOnly: true });
+
 console.log(
   `Resolved /preview for PR #${prNumber} @ ${targetSha} (subpath=${subpath}, deploy_example=${deployExample})`
 );
@@ -106,7 +156,7 @@ console.log(
 writeOutputs({
   authorized: 'true',
   pr_number: prNumber,
-  target_ref: `refs/pull/${prNumber}/head`,
+  target_ref: targetRef,
   target_sha: targetSha,
   subpath,
   deploy_example: deployExample ? 'true' : 'false',

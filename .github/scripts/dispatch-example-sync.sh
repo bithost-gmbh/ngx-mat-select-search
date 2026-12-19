@@ -12,25 +12,29 @@
 #   Must ONLY run from a clean, trusted job whose scripts were checked out from `master`.
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=.github/scripts/sanitize.sh
+source "${SCRIPT_DIR}/sanitize.sh"
+
 if [ -z "${EXAMPLE_REPO_TOKEN:-}" ]; then
   echo "::notice::EXAMPLE_REPO_TOKEN is not set; skipping automatic PR in ngx-mat-select-search-example."
   exit 0
 fi
 
-VERSION="${VERSION:-}"
-if [ -z "$VERSION" ] && [ -n "${PACKAGE_JSON:-}" ] && [ -f "$PACKAGE_JSON" ]; then
-  VERSION="$(jq -r .version "$PACKAGE_JSON")"
+RAW_VERSION="${VERSION:-}"
+if [ -z "$RAW_VERSION" ] && [ -n "${PACKAGE_JSON:-}" ]; then
+  CLEAN_PACKAGE_JSON="$(sanitize_path "$PACKAGE_JSON" "PACKAGE_JSON")"
+  if [ -f "$CLEAN_PACKAGE_JSON" ]; then
+    RAW_VERSION="$(jq -r .version -- "$CLEAN_PACKAGE_JSON")"
+  fi
 fi
 
-if [ -z "$VERSION" ]; then
+if [ -z "$RAW_VERSION" ]; then
   echo "::error::VERSION must be set (or PACKAGE_JSON must point to a valid package.json)"
   exit 1
 fi
 
-if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-  echo "::error::Invalid VERSION: '$VERSION'"
-  exit 1
-fi
+VERSION="$(sanitize_semver "$RAW_VERSION" "VERSION")"
 
 export GH_TOKEN="$EXAMPLE_REPO_TOKEN"
 gh workflow run sync-package.yml \
