@@ -103,6 +103,23 @@ sanitize_hex_sha() {
   printf '%s' "$clean"
 }
 
+# Validates a hex commit SHA prefix (default 7..40 chars) and canonicalizes to lowercase 0-9a-f.
+# Usage: sanitize_hex_sha_prefix <raw> <name> [min_len=7] [max_len=40]
+sanitize_hex_sha_prefix() {
+  local LC_ALL=C
+  local raw="${1-}"
+  local name="${2:-sha_prefix}"
+  local min_len="${3:-7}"
+  local max_len="${4:-40}"
+  local copied lower_x clean
+
+  copied="$(sanitize_copy_allowed "$raw" '0-9A-Fa-f' "$name" "$min_len" "$max_len")" || return 1
+  lower_x="$(printf '%s' "$copied" | LC_ALL=C tr 'A-F' 'a-f'; printf 'x')"
+  clean="${lower_x%x}"
+  clean="$(sanitize_copy_allowed "$clean" '0-9a-f' "$name" "$min_len" "$max_len")" || return 1
+  printf '%s' "$clean"
+}
+
 # Validates and reconstructs a GitHub owner/repo slug.
 # Usage: sanitize_repo_slug <raw> <name>
 sanitize_repo_slug() {

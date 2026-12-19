@@ -39,7 +39,7 @@ TGZ_PATH="$TGZ" EXPECTED_VERSION="$EXPECTED_LIB_VERSION_CLEAN" \
 
 cd -- "$EXAMPLE_DIR"
 npm ci
-npm install --no-save --ignore-scripts -- "$TGZ"
+npm install --no-save --ignore-scripts --legacy-peer-deps -- "$TGZ"
 npm run build
 npx playwright install --with-deps chromium
 if [ -n "$EXPECTED_LIB_VERSION_CLEAN" ]; then

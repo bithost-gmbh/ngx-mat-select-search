@@ -54,6 +54,11 @@ on:
         required: false
         default: ""
         type: string
+      expected_sha:
+        description: "Optional reviewed commit SHA (or 7+ char prefix) to pin target_ref against before building (TOCTOU guard)"
+        required: false
+        default: ""
+        type: string
       subpath:
         description: "Preview URL subpath (e.g. pr-657; auto-derived for pull/<PR#>/head, otherwise 'prerelease'; never 'master')"
         required: false
@@ -153,6 +158,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_MODE: ${{ inputs.mode }}
           INPUT_REF: ${{ inputs.ref }}
+          INPUT_EXPECTED_SHA: ${{ inputs.expected_sha }}
           INPUT_SUBPATH: ${{ inputs.subpath }}
           RELEASE_CREATED: ${{ needs.release-please.outputs.release_created }}
           RELEASE_SHA: ${{ needs.release-please.outputs.sha }}
@@ -542,7 +548,7 @@ jobs:
         env:
           PACKAGE_DIR: ${{ github.workspace }}/release-package
           SCRIPTS_DIR: ${{ github.workspace }}/scripts-repo/.github/scripts
-          EXPECTED_VERSION: ${{ needs.build-candidate.outputs.version }}
+          EXPECTED_VERSION: ${{ needs.release-please.outputs.version || needs.build-candidate.outputs.version }}
           NPM_TAG: ${{ inputs.npm_tag || 'latest' }}
         run: bash scripts-repo/.github/scripts/publish-npm.sh
 

@@ -66,13 +66,13 @@ fi
 
 LINES+=(
   ""
-  "_Deployed to \`/pr-${PR_NUMBER}/\` without modifying the live \`/\` or \`/master/\` sites. Comment \`/preview\` to refresh anytime (or \`/preview --with-example\` to also build & E2E-test the example app)._"
+  "_Deployed to \`/pr-${PR_NUMBER}/\` without modifying the live \`/\` or \`/master/\` sites. Comment \`/preview\` (or \`/preview <sha>\` to pin a commit, plus \`--with-example\` to also build & E2E-test the example app) to refresh anytime._"
 )
 
 BODY="$(printf '%s\n' "${LINES[@]}")"
 
 # Update existing preview comment in-place if present to avoid comment spam
-RAW_EXISTING_ID="$(gh api --jq ".[] | select(.user.type == \"Bot\" and (.body | contains(\"${MARKER}\"))) | .id" \
+RAW_EXISTING_ID="$(gh api --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"${MARKER}\"))) | .id" \
   -- "repos/${REPO}/issues/${PR_NUMBER}/comments?per_page=100" \
   | head -n 1 || true)"
 

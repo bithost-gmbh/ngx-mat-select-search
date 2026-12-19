@@ -62,13 +62,34 @@ gh workflow run preview-and-e2e.yml \
   -f subpath="$SUBPATH" \
   -f deploy_pages=true
 
-# Locate the newly dispatched workflow run created at or after STARTED_AT
+# Locate the newly dispatched workflow run created at or after STARTED_AT.
+# Prefer deterministic correlation against preview-and-e2e.yml's `run-name`
+# (`Preview & E2E (<subpath> @ <expected_sha|lib_ref>)`), falling back to
+# timestamp-only matching only when no recent run uses the correlated title format.
+CORRELATION_TARGET="${EXPECTED_SHA_CLEAN:-$LIB_REF}"
+EXPECTED_TITLE="Preview & E2E (${SUBPATH} @ ${CORRELATION_TARGET})"
 RUN_ID=""
 for _ in $(seq 1 24); do
   sleep 5
-  RAW_RUN_ID="$(gh api --jq ".workflow_runs[] | select(.created_at >= \"${STARTED_AT}\") | .id" \
-    -- "repos/${EXAMPLE_REPO}/actions/workflows/preview-and-e2e.yml/runs?event=workflow_dispatch&per_page=10" \
-    | head -n 1 || true)"
+  RUNS_JSON="$(gh api -- "repos/${EXAMPLE_REPO}/actions/workflows/preview-and-e2e.yml/runs?event=workflow_dispatch&per_page=10" || true)"
+  if [ -z "$RUNS_JSON" ]; then
+    continue
+  fi
+  RAW_RUN_ID="$(printf '%s' "$RUNS_JSON" | jq -r \
+    --arg started "$STARTED_AT" \
+    --arg title "$EXPECTED_TITLE" '
+    [.workflow_runs[] | select(.created_at >= $started)] as $recent |
+    (
+      ($recent | map(select(.display_title == $title)) | .[0].id)
+      // (
+        if ($recent | any(.display_title | startswith("Preview & E2E ("))) then
+          empty
+        else
+          $recent[0].id // empty
+        end
+      )
+    )
+  ' || true)"
   if [ -n "$RAW_RUN_ID" ]; then
     RUN_ID="$(sanitize_digits "$RAW_RUN_ID" "RUN_ID" 1 20 true)"
     break

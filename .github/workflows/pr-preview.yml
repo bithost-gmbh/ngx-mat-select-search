@@ -1,11 +1,12 @@
 # Maintainer-triggered live PR demo preview via `/preview` comment directly on any PR.
 #
 # Usage (maintainers with write/maintain/admin access):
-#   - Comment `/preview` on an open PR -> deploys the main demo app to
-#     https://bithost-gmbh.github.io/ngx-mat-select-search/pr-<N>/ and posts
+#   - Comment `/preview` or `/preview <sha>` on an open PR -> deploys the main demo
+#     app to https://bithost-gmbh.github.io/ngx-mat-select-search/pr-<N>/ and posts
 #     (or updates in-place) a clickable link directly on the PR.
-#   - Comment `/preview --with-example` -> also packs the candidate tarball into
-#     ngx-mat-select-search-example at /pr-<N>/ with live Playwright E2E.
+#   - Comment `/preview --with-example` (or `/preview <sha> --with-example`) -> also
+#     packs the candidate tarball into ngx-mat-select-search-example at /pr-<N>/ with
+#     live Playwright E2E.
 #
 # Security & job-isolation model (only maintainers are trusted):
 # - Enforced before runner startup by a repository GitHub Actions Policy
@@ -15,19 +16,24 @@
 # - Triggered solely by `issue_comment` (runs workflow code strictly from `master`,
 #   never uses `pull_request_target`).
 # - `authorize` adds YAML defense-in-depth (`user.type == 'User'` and
-#   `author_association` in `OWNER`/`MEMBER`/`COLLABORATOR`), validates the `/preview`
-#   command and open PR state, and pins the PR's exact 40-char `head.sha`.
+#   `author_association`), verifies explicit repository permission (`write`/`maintain`/`admin`)
+#   via GitHub API, validates optional `/preview <sha>` prefix or checks fork `pushed_at`
+#   and PR `head_ref_force_pushed` timeline events against `comment.created_at` to close
+#   pre-runner TOCTOU force-push races, and pins the exact 40-char `head.sha`.
 # - `build-candidate-demo` runs in an isolated VM (`contents: read`, ZERO secrets,
-#   `persist-credentials: false`, NO `master` Actions cache), checks out `refs/pull/<N>/head`,
-#   asserts `git rev-parse HEAD == target_sha` BEFORE running `npm ci` (prevents TOCTOU
-#   force-push attacks), and uploads ONLY static `dist/browser` files.
+#   `persist-credentials: false`, no `cache: npm`), checks out `refs/pull/<N>/head`,
+#   asserts `git rev-parse HEAD == target_sha` BEFORE running `npm ci`, and uploads ONLY
+#   static `dist/browser` files. Note: previews deploy to the shared `bithost-gmbh.github.io`
+#   origin and run on `refs/heads/master`, so always inspect PR diffs (and prefer
+#   `/preview <sha>` for external forks).
 # - `assemble-main-preview` runs on a fresh VM, builds `/` from `master`, rejects symlinks
 #   in the candidate artifact, and copies static files ONLY into `/pr-<N>/`.
 # - `deploy-main-preview` executes zero repository code.
 name: PR Preview (/preview)
 
 on:
-  issue_comment:
+  # Hardened: actor/event restricted pre-runner by Actions Policy #36147 + API permission & TOCTOU SHA checks
+  issue_comment: # zizmor: ignore[dangerous-triggers]
     types:
       - created
 
@@ -72,6 +78,8 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.issue.number }}
           COMMENT_ID: ${{ github.event.comment.id }}
+          COMMENT_AUTHOR: ${{ github.event.comment.user.login }}
+          COMMENT_CREATED_AT: ${{ github.event.comment.created_at }}
           COMMENT_BODY: ${{ github.event.comment.body }}
         run: node scripts-repo/.github/scripts/resolve-pr-preview.mjs
 

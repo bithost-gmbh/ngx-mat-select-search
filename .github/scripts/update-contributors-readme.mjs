@@ -179,7 +179,7 @@ if (!blockRe.test(readme)) {
   process.exit(1);
 }
 
-const updated = readme.replace(blockRe, tableHtml);
+const updated = readme.replace(blockRe, () => tableHtml);
 if (updated === readme) {
   console.log('README.md contributors list is already up to date.');
 } else {

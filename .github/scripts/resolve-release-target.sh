@@ -82,6 +82,15 @@ else
   TARGET_SHA="$(sanitize_hex_sha "$RAW_TARGET_SHA" "target_sha")"
 fi
 
+# When a maintainer explicitly pins INPUT_EXPECTED_SHA (7..40 hex chars), enforce exact prefix match
+if [ "$EVENT_NAME_CLEAN" = "workflow_dispatch" ] && [ -n "${INPUT_EXPECTED_SHA:-}" ]; then
+  EXPECTED_SHA_PREFIX="$(sanitize_hex_sha_prefix "$INPUT_EXPECTED_SHA" "INPUT_EXPECTED_SHA" 7 40)"
+  if [[ "$TARGET_SHA" != "${EXPECTED_SHA_PREFIX}"* ]]; then
+    echo "::error::Resolved SHA (${TARGET_SHA}) for '${TARGET}' does not match expected_sha prefix (${EXPECTED_SHA_PREFIX})."
+    exit 1
+  fi
+fi
+
 # In manual `publish` mode, enforce that TARGET_SHA is reachable from `master`
 if [ "$EVENT_NAME_CLEAN" = "workflow_dispatch" ] && [ "$INPUT_MODE_CLEAN" = "publish" ]; then
   RAW_ANCESTRY="$(gh api --jq .status -- "repos/${REPO}/compare/master...${TARGET_SHA}")"
