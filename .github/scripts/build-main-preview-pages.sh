@@ -14,15 +14,14 @@
 #     `${OUT_DIR}/${SUBPATH}/` after building the trusted `master` demo into `${OUT_DIR}/`.
 set -euo pipefail
 
-MASTER_DIR="${MASTER_DIR:?MASTER_DIR must be set}"
-CANDIDATE_DIST_DIR="${CANDIDATE_DIST_DIR:?CANDIDATE_DIST_DIR must be set}"
-SUBPATH="${SUBPATH:?SUBPATH must be set}"
-OUT_DIR="${OUT_DIR:-$PWD/pages-site}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=.github/scripts/sanitize.sh
+source "${SCRIPT_DIR}/sanitize.sh"
 
-if ! [[ "$SUBPATH" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || [ "$SUBPATH" = "master" ]; then
-  echo "::error::Invalid preview subpath '${SUBPATH}'"
-  exit 1
-fi
+MASTER_DIR="$(sanitize_path "${MASTER_DIR:?MASTER_DIR must be set}" "MASTER_DIR")"
+CANDIDATE_DIST_DIR="$(sanitize_path "${CANDIDATE_DIST_DIR:?CANDIDATE_DIST_DIR must be set}" "CANDIDATE_DIST_DIR")"
+SUBPATH="$(sanitize_subpath "${SUBPATH:?SUBPATH must be set}" "SUBPATH")"
+OUT_DIR="$(sanitize_path "${OUT_DIR:-$PWD/pages-site}" "OUT_DIR")"
 
 if [ ! -f "${CANDIDATE_DIST_DIR}/index.html" ]; then
   echo "::error::Expected index.html inside CANDIDATE_DIST_DIR (${CANDIDATE_DIST_DIR})"
@@ -35,18 +34,18 @@ if [ -n "$(find "$CANDIDATE_DIST_DIR" -type l -print -quit)" ]; then
   exit 1
 fi
 
-rm -rf "$OUT_DIR"
-mkdir -p "$OUT_DIR" "${OUT_DIR}/${SUBPATH}"
+rm -rf -- "$OUT_DIR"
+mkdir -p -- "$OUT_DIR" "${OUT_DIR}/${SUBPATH}"
 
 echo "Building production master demo for /ngx-mat-select-search/ ..."
 (
-  cd "$MASTER_DIR"
+  cd -- "$MASTER_DIR"
   npm ci
   npm run build.ci
 )
-cp -r "${MASTER_DIR}/dist/browser/." "${OUT_DIR}/"
+cp -r -- "${MASTER_DIR}/dist/browser/." "${OUT_DIR}/"
 
 echo "Copying pre-built candidate demo into /ngx-mat-select-search/${SUBPATH}/ ..."
-cp -r "${CANDIDATE_DIST_DIR}/." "${OUT_DIR}/${SUBPATH}/"
+cp -r -- "${CANDIDATE_DIST_DIR}/." "${OUT_DIR}/${SUBPATH}/"
 
 echo "Combined GitHub Pages site ready at ${OUT_DIR} (root=/ and preview=/${SUBPATH}/)"

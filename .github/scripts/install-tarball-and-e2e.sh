@@ -6,25 +6,44 @@
 # Environment variables:
 #   EXAMPLE_DIR          - Path to ngx-mat-select-search-example checkout (default: $PWD)
 #   TGZ_DIR              - Directory containing the candidate *.tgz tarball
+#   SCRIPTS_DIR          - Optional path to .github/scripts (defaults to this script's directory)
 #   EXPECTED_LIB_VERSION - Optional version asserted against the rendered .version-info banner
 set -euo pipefail
 
-EXAMPLE_DIR="${EXAMPLE_DIR:-$PWD}"
-TGZ_DIR="${TGZ_DIR:?TGZ_DIR must be set}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=.github/scripts/sanitize.sh
+source "${SCRIPT_DIR}/sanitize.sh"
 
-TGZ="$(find "$TGZ_DIR" -maxdepth 1 -name '*.tgz' | head -n 1)"
-if [ -z "$TGZ" ] || [ ! -f "$TGZ" ]; then
-  echo "::error::No candidate .tgz found in $TGZ_DIR"
+EXAMPLE_DIR="$(sanitize_path "${EXAMPLE_DIR:-$PWD}" "EXAMPLE_DIR")"
+TGZ_DIR="$(sanitize_path "${TGZ_DIR:?TGZ_DIR must be set}" "TGZ_DIR")"
+SCRIPTS_DIR_CLEAN="$(sanitize_path "${SCRIPTS_DIR:-$SCRIPT_DIR}" "SCRIPTS_DIR")"
+
+EXPECTED_LIB_VERSION_CLEAN=""
+if [ -n "${EXPECTED_LIB_VERSION:-}" ]; then
+  EXPECTED_LIB_VERSION_CLEAN="$(sanitize_semver "$EXPECTED_LIB_VERSION" "EXPECTED_LIB_VERSION")"
+fi
+
+RAW_TGZ="$(find "$TGZ_DIR" -maxdepth 1 -name '*.tgz' | head -n 1)"
+if [ -z "$RAW_TGZ" ]; then
+  echo "::error::No candidate .tgz found in ${TGZ_DIR}"
+  exit 1
+fi
+TGZ="$(sanitize_tarball_name "$RAW_TGZ" "TGZ")"
+if [ ! -f "$TGZ" ]; then
+  echo "::error::Candidate .tgz not found: ${TGZ}"
   exit 1
 fi
 
-if [ -n "${SCRIPTS_DIR:-}" ] && [ -f "${SCRIPTS_DIR}/verify-tarball-safe.mjs" ]; then
-  TGZ_PATH="$TGZ" EXPECTED_VERSION="${EXPECTED_LIB_VERSION:-}" node "${SCRIPTS_DIR}/verify-tarball-safe.mjs" >/dev/null
-fi
+TGZ_PATH="$TGZ" EXPECTED_VERSION="$EXPECTED_LIB_VERSION_CLEAN" \
+  node -- "${SCRIPTS_DIR_CLEAN}/verify-tarball-safe.mjs" >/dev/null
 
-cd "$EXAMPLE_DIR"
+cd -- "$EXAMPLE_DIR"
 npm ci
-npm install --no-save --ignore-scripts "$TGZ"
+npm install --no-save --ignore-scripts -- "$TGZ"
 npm run build
 npx playwright install --with-deps chromium
-E2E_SERVE_DIST=1 npm run e2e
+if [ -n "$EXPECTED_LIB_VERSION_CLEAN" ]; then
+  E2E_SERVE_DIST=1 EXPECTED_LIB_VERSION="$EXPECTED_LIB_VERSION_CLEAN" npm run e2e
+else
+  E2E_SERVE_DIST=1 npm run e2e
+fi

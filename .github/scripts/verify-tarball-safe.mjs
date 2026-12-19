@@ -5,12 +5,14 @@
  * 1. Tar archive structure (`tar -ztvf` / `tar -ztf`):
  *    - Only regular files (`-`) and directories (`d`) — zero symlinks (`l`),
  *      hardlinks (`h`), devices, or FIFOs.
- *    - Every entry resides under `package/`, contains no `..` traversal or
- *      leading `/`, and matches expected Angular partial-Ivy library paths
+ *    - Every entry path is copy-reconstructed via `sanitizeRelPath` (blocking
+ *      NUL bytes, control chars, Unicode lookalikes, leading `/`, `..`), resides
+ *      under `package/`, and matches expected Angular partial-Ivy library paths
  *      (`package.json`, `README.md`, `LICENSE`, `fesm2022/*`, `esm2022/*`, `types/*`).
  * 2. Package manifest (`package/package.json`):
- *    - `name === 'ngx-mat-select-search'`
- *    - Valid semver `version` (matching `EXPECTED_VERSION` when provided)
+ *    - `name === 'ngx-mat-select-search'` (verified via copy-by-allowlist)
+ *    - Valid semver `version` (reconstructed via `sanitizeSemver`, matching
+ *      `EXPECTED_VERSION` when provided)
  *    - Zero `scripts`, `bin`, `optionalDependencies`, `bundledDependencies`,
  *      `bundleDependencies`, `overrides`, or `gypfile`
  *    - `dependencies` contains ONLY `tslib` with a clean semver range (blocks
@@ -19,102 +21,160 @@
  * Usage:
  *   TGZ_PATH=/path/to/pkg.tgz [EXPECTED_VERSION=9.1.0] node .github/scripts/verify-tarball-safe.mjs
  *
- * Outputs the validated version to stdout (single line).
+ * Outputs the validated, copy-reconstructed version to stdout (single line).
  */
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import {
+  CHAR_MAPS,
+  copyAllowedChars,
+  makeCharMap,
+  sanitizeFilePath,
+  sanitizeRelPath,
+  sanitizeSemver,
+  sanitizeSemverRange,
+} from './sanitize.mjs';
 
-const tgzPath = process.env['TGZ_PATH'];
-if (!tgzPath) {
+const rawTgzPath = process.env['TGZ_PATH'] || '';
+if (!rawTgzPath) {
   console.error('TGZ_PATH must be set');
   process.exit(1);
 }
 
+const tgzPath = sanitizeFilePath(rawTgzPath, 'TGZ_PATH');
+if (!tgzPath.endsWith('.tgz') || !fs.existsSync(tgzPath) || !fs.lstatSync(tgzPath).isFile()) {
+  console.error('TGZ_PATH must point to an existing regular .tgz file');
+  process.exit(1);
+}
+
+const ALLOWED_TAR_TYPE_MAP = makeCharMap('-d');
+const ALLOWED_ROOT_FILES = new Set([
+  'package.json',
+  'README.md',
+  'LICENSE',
+  'LICENSE.md',
+  'LICENSE.txt',
+]);
+const ALLOWED_SUBDIRS = new Set(['fesm2022', 'esm2022', 'types']);
+const ALLOWED_FILE_SUFFIXES = [
+  '.mjs.map',
+  '.js.map',
+  '.d.mts',
+  '.d.ts',
+  '.mjs',
+  '.js',
+  '.json',
+];
+
+const hasAllowedLibrarySuffix = (filename) => {
+  for (const suffix of ALLOWED_FILE_SUFFIXES) {
+    if (filename.endsWith(suffix) && filename.length > suffix.length) {
+      return true;
+    }
+  }
+  return false;
+};
+
 // 1. Inspect tar entry types (reject symlinks, hardlinks, devices, FIFOs)
-const verboseList = execFileSync('tar', ['-ztvf', tgzPath], { encoding: 'utf8' })
+const verboseList = execFileSync('tar', ['--force-local', '-ztvf', tgzPath], { encoding: 'utf8' })
   .split('\n')
-  .filter((line) => line.trim().length > 0);
+  .filter((line) => line.length > 0);
 
 if (verboseList.length === 0) {
   console.error('Refusing empty tarball');
   process.exit(1);
 }
 
-for (const line of verboseList) {
-  const typeChar = line[0];
-  if (typeChar !== '-' && typeChar !== 'd') {
-    console.error(`Refusing tarball entry with non-regular file type '${typeChar}': ${line}`);
+for (let i = 0; i < verboseList.length; i++) {
+  const typeChar = verboseList[i].charAt(0);
+  if (ALLOWED_TAR_TYPE_MAP.get(typeChar) === undefined) {
+    console.error(`Refusing tarball entry #${i} with non-regular file type`);
     process.exit(1);
   }
 }
 
-// 2. Inspect raw tar entry paths (reject traversal and unexpected files/executables)
-const entries = execFileSync('tar', ['-ztf', tgzPath], { encoding: 'utf8' })
+// 2. Inspect raw tar entry paths via copy-by-allowlist (no regex-only validation)
+const entries = execFileSync('tar', ['--force-local', '-ztf', tgzPath], { encoding: 'utf8' })
   .split('\n')
   .filter((line) => line.length > 0);
 
-const allowedEntry =
-  /^package\/(?:package\.json|README\.md|LICENSE(?:\.md|\.txt)?|(?:fesm2022|esm2022|types)\/[A-Za-z0-9._/-]+\.(?:mjs|mjs\.map|js|js\.map|d\.ts|d\.mts|json))$/;
+if (entries.length !== verboseList.length) {
+  console.error('Refusing tarball: entry count mismatch between verbose and plain listings');
+  process.exit(1);
+}
 
-for (const entry of entries) {
-  const normalized = entry.replace(/\/$/, '');
-  if (
-    entry.startsWith('/') ||
-    entry.split('/').includes('..') ||
-    /[\x00-\x1f]/.test(entry)
-  ) {
-    console.error(`Refusing unsafe tarball path: ${entry}`);
+for (const rawEntry of entries) {
+  const cleanEntry = sanitizeRelPath(rawEntry, 'tarball entry', {
+    allowTrailingSlash: true,
+    maxLen: 256,
+  });
+  const isDir = cleanEntry.endsWith('/');
+  const trimmed = isDir ? cleanEntry.slice(0, -1) : cleanEntry;
+  const segments = trimmed.split('/');
+
+  if (segments[0] !== 'package') {
+    console.error(`Refusing tarball entry outside package/: ${cleanEntry}`);
     process.exit(1);
   }
-  if (normalized === 'package') {
+  if (segments.length === 1) {
     continue;
   }
-  if (
-    entry.endsWith('/') &&
-    /^package\/(?:fesm2022|esm2022|types)(?:\/[A-Za-z0-9._-]+)*\/$/.test(entry)
-  ) {
+  if (isDir) {
+    if (!ALLOWED_SUBDIRS.has(segments[1])) {
+      console.error(`Refusing unexpected directory inside library tarball: ${cleanEntry}`);
+      process.exit(1);
+    }
     continue;
   }
-  if (!allowedEntry.test(entry)) {
-    console.error(`Refusing unexpected file inside library tarball: ${entry}`);
+  if (segments.length === 2) {
+    if (!ALLOWED_ROOT_FILES.has(segments[1])) {
+      console.error(`Refusing unexpected root file inside library tarball: ${cleanEntry}`);
+      process.exit(1);
+    }
+    continue;
+  }
+  const filename = segments[segments.length - 1];
+  if (!ALLOWED_SUBDIRS.has(segments[1]) || !hasAllowedLibrarySuffix(filename)) {
+    console.error(`Refusing unexpected file inside library tarball: ${cleanEntry}`);
     process.exit(1);
   }
 }
 
 // 3. Inspect package/package.json metadata
-const raw = execFileSync('tar', ['-xOf', tgzPath, 'package/package.json'], {
-  encoding: 'utf8',
+const rawManifest = execFileSync(
+  'tar',
+  ['--force-local', '-xOf', tgzPath, 'package/package.json'],
+  { encoding: 'utf8' }
+);
+const pkg = JSON.parse(rawManifest);
+
+const cleanPkgName = copyAllowedChars(pkg.name, CHAR_MAPS.NPM_PKG_NAME, {
+  name: 'package.json name',
+  minLen: 1,
+  maxLen: 64,
 });
-const pkg = JSON.parse(raw);
-
-if (pkg.name !== 'ngx-mat-select-search') {
-  console.error(`Refusing unexpected package name: ${pkg.name}`);
+if (cleanPkgName !== 'ngx-mat-select-search') {
+  console.error(`Refusing unexpected package name: ${cleanPkgName}`);
   process.exit(1);
 }
 
-const semverRe = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/;
-if (typeof pkg.version !== 'string' || !semverRe.test(pkg.version)) {
-  console.error(`Invalid semver in tarball package.json: ${pkg.version}`);
-  process.exit(1);
-}
+const cleanVersion = sanitizeSemver(pkg.version, 'package.json version', { allowBuild: false });
 
-const expectedVersion = (process.env['EXPECTED_VERSION'] || '').trim();
-if (expectedVersion) {
-  if (!semverRe.test(expectedVersion)) {
-    console.error(`Invalid EXPECTED_VERSION: ${expectedVersion}`);
-    process.exit(1);
-  }
-  if (pkg.version !== expectedVersion) {
+const rawExpectedVersion = (process.env['EXPECTED_VERSION'] || '').trim();
+if (rawExpectedVersion) {
+  const cleanExpectedVersion = sanitizeSemver(rawExpectedVersion, 'EXPECTED_VERSION', {
+    allowBuild: false,
+  });
+  if (cleanVersion !== cleanExpectedVersion) {
     console.error(
-      `Tarball version '${pkg.version}' does not match EXPECTED_VERSION '${expectedVersion}'`
+      `Tarball version '${cleanVersion}' does not match EXPECTED_VERSION '${cleanExpectedVersion}'`
     );
     process.exit(1);
   }
 }
 
-if (pkg.scripts && Object.keys(pkg.scripts).length > 0) {
-  console.error(
-    `Refusing tarball declaring package.json scripts: ${Object.keys(pkg.scripts).join(', ')}`
-  );
+if (pkg.scripts && typeof pkg.scripts === 'object' && Object.keys(pkg.scripts).length > 0) {
+  console.error('Refusing tarball declaring package.json scripts');
   process.exit(1);
 }
 
@@ -133,20 +193,30 @@ for (const field of forbiddenFields) {
   }
 }
 
-const deps = pkg.dependencies && typeof pkg.dependencies === 'object' ? pkg.dependencies : {};
-const depKeys = Object.keys(deps);
-if (depKeys.some((k) => k !== 'tslib')) {
-  console.error(
-    `Refusing tarball with unexpected runtime dependencies (only 'tslib' allowed): ${depKeys.join(', ')}`
-  );
-  process.exit(1);
-}
-if (
-  deps['tslib'] !== undefined &&
-  (typeof deps['tslib'] !== 'string' || !/^[\^~]?[0-9]+\.[0-9]+\.[0-9]+$/.test(deps['tslib']))
-) {
-  console.error(`Refusing tarball with non-semver tslib range: ${deps['tslib']}`);
+if (pkg.dependencies !== undefined && (typeof pkg.dependencies !== 'object' || pkg.dependencies === null || Array.isArray(pkg.dependencies))) {
+  console.error('Refusing tarball with malformed package.json dependencies field');
   process.exit(1);
 }
 
-process.stdout.write(`${pkg.version}\n`);
+const deps = pkg.dependencies || {};
+const depKeys = Object.keys(deps);
+for (const rawKey of depKeys) {
+  const cleanKey = copyAllowedChars(rawKey, CHAR_MAPS.NPM_PKG_NAME, {
+    name: 'package.json dependency name',
+    minLen: 1,
+    maxLen: 64,
+  });
+  if (cleanKey !== 'tslib') {
+    console.error(
+      `Refusing tarball with unexpected runtime dependency '${cleanKey}' (only 'tslib' allowed)`
+    );
+    process.exit(1);
+  }
+  const cleanRange = sanitizeSemverRange(deps[rawKey], 'dependencies.tslib');
+  if (cleanRange.includes('-')) {
+    console.error(`Refusing tarball with prerelease tslib range '${cleanRange}'`);
+    process.exit(1);
+  }
+}
+
+process.stdout.write(`${cleanVersion}\n`);

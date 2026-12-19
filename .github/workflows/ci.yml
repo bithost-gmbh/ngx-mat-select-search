@@ -47,6 +47,9 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Test CI sanitization helpers
+        run: node --test .github/scripts/sanitize.test.mjs
+
       - name: Unit tests
         env:
           CHROME_BIN: google-chrome

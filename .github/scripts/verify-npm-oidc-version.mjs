@@ -4,14 +4,17 @@
  * version required for `npm stage publish` with npm OIDC Trusted Publishing.
  */
 import { execFileSync } from 'node:child_process';
+import { sanitizeSemver } from './sanitize.mjs';
 
-const version = execFileSync('npm', ['--version'], { encoding: 'utf8' }).trim();
+const rawVersion = execFileSync('npm', ['--version'], { encoding: 'utf8' }).trim();
+const version = sanitizeSemver(rawVersion, 'npm --version');
 console.log(`npm CLI version: ${version}`);
 
-const [major, minor] = version.split('.').map(Number);
+const core = version.split('-', 1)[0].split('+', 1)[0];
+const [major, minor] = core.split('.').map(Number);
 if (
-  Number.isNaN(major) ||
-  Number.isNaN(minor) ||
+  !Number.isInteger(major) ||
+  !Number.isInteger(minor) ||
   major < 11 ||
   (major === 11 && minor < 15)
 ) {

@@ -179,17 +179,6 @@ jobs:
           path: candidate
           persist-credentials: false
 
-      - name: Verify checked-out commit matches resolved SHA
-        working-directory: candidate
-        env:
-          EXPECTED_SHA: ${{ needs.resolve-target.outputs.target_sha }}
-        run: |
-          ACTUAL_SHA="$(git rev-parse HEAD)"
-          if [ "${ACTUAL_SHA,,}" != "${EXPECTED_SHA,,}" ]; then
-            echo "::error::Candidate ref changed after resolution (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA})"
-            exit 1
-          fi
-
       - name: Checkout trusted scripts from master
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -197,6 +186,19 @@ jobs:
           sparse-checkout: .github/scripts
           path: scripts-repo
           persist-credentials: false
+
+      - name: Verify checked-out commit matches resolved SHA
+        working-directory: candidate
+        env:
+          EXPECTED_SHA: ${{ needs.resolve-target.outputs.target_sha }}
+        run: |
+          source "${GITHUB_WORKSPACE}/scripts-repo/.github/scripts/sanitize.sh"
+          EXPECTED_SHA="$(sanitize_hex_sha "$EXPECTED_SHA" "EXPECTED_SHA")"
+          ACTUAL_SHA="$(sanitize_hex_sha "$(git rev-parse HEAD)" "ACTUAL_SHA")"
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Candidate ref changed after resolution (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA})"
+            exit 1
+          fi
 
       # Deliberately omits `cache: npm` so untrusted PR previews run on branch `master`
       # cannot write into the `refs/heads/master` Actions cache scope.
@@ -242,13 +244,23 @@ jobs:
           path: candidate-app
           persist-credentials: false
 
+      - name: Checkout trusted scripts from master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          sparse-checkout: .github/scripts
+          path: scripts-repo
+          persist-credentials: false
+
       - name: Verify checked-out commit matches resolved SHA
         working-directory: candidate-app
         env:
           EXPECTED_SHA: ${{ needs.resolve-target.outputs.target_sha }}
         run: |
-          ACTUAL_SHA="$(git rev-parse HEAD)"
-          if [ "${ACTUAL_SHA,,}" != "${EXPECTED_SHA,,}" ]; then
+          source "${GITHUB_WORKSPACE}/scripts-repo/.github/scripts/sanitize.sh"
+          EXPECTED_SHA="$(sanitize_hex_sha "$EXPECTED_SHA" "EXPECTED_SHA")"
+          ACTUAL_SHA="$(sanitize_hex_sha "$(git rev-parse HEAD)" "ACTUAL_SHA")"
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
             echo "::error::Candidate ref changed after resolution (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA})"
             exit 1
           fi
@@ -263,6 +275,8 @@ jobs:
         env:
           SUBPATH: ${{ needs.resolve-target.outputs.subpath }}
         run: |
+          source "${GITHUB_WORKSPACE}/scripts-repo/.github/scripts/sanitize.sh"
+          SUBPATH="$(sanitize_subpath "$SUBPATH" "SUBPATH")"
           npm ci
           npm run build -- --progress=false --base-href="/ngx-mat-select-search/${SUBPATH}/"
 
