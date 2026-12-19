@@ -43,7 +43,7 @@ if (summaryFile) {
     'This version is now in the npm staging queue and is **not publicly installable yet**.',
     '',
     '1. Open your **Staged Packages** tab on [npmjs.com](https://www.npmjs.com/) (or run `npm stage list ngx-mat-select-search` + `npm stage approve <stage-id>`) and approve with **2FA**.',
-    `2. Once live on npm, optionally trigger **Release -> \`mode: sync-example\`** (or [\`sync-package.yml\`](https://github.com/bithost-gmbh/ngx-mat-select-search-example/actions/workflows/sync-package.yml) with \`version=${pkgVersion}\`) to open a PR updating StackBlitz.`,
+    '2. Once live on npm, Dependabot in [`bithost-gmbh/ngx-mat-select-search-example`](https://github.com/bithost-gmbh/ngx-mat-select-search-example) will automatically open an E2E-verified PR updating StackBlitz and `/master/`.',
     '',
   ].join('\n');
   fs.appendFileSync(summaryFile, summary);

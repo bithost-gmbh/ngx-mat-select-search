@@ -1,0 +1,13 @@
+[build]
+  command = "npm run build -- --progress=false"
+  publish = "dist/browser"
+  # GitHub Pages hosts the production demo on master; only build PR Deploy Previews on Netlify.
+  ignore = "test \"$CONTEXT\" != deploy-preview"
+
+[build.environment]
+  NODE_VERSION = "24"
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
