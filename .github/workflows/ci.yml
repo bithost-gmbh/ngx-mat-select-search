@@ -47,8 +47,8 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Test CI sanitization helpers
-        run: node --test .github/scripts/sanitize.test.mjs
+      - name: Test CI helper scripts
+        run: node --test .github/scripts/*.test.mjs
 
       - name: Audit GitHub Actions workflows (zizmor)
         uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
@@ -69,7 +69,7 @@ jobs:
       - name: Build and pack library
         env:
           OUTPUT_DIR: ${{ github.workspace }}/artifacts
-        run: bash .github/scripts/pack-library.sh
+        run: node .github/scripts/pack-library.mjs
 
       - name: Upload packed npm tarball
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -124,8 +124,7 @@ jobs:
         env:
           EXAMPLE_DIR: ${{ github.workspace }}/example
           TGZ_DIR: ${{ github.workspace }}/candidate-pkg
-          SCRIPTS_DIR: ${{ github.workspace }}/scripts-repo/.github/scripts
-        run: bash scripts-repo/.github/scripts/install-tarball-and-e2e.sh
+        run: node scripts-repo/.github/scripts/install-tarball-and-e2e.mjs
 
       - name: Upload Playwright report on failure
         if: failure()

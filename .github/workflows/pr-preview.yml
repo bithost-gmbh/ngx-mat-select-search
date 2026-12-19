@@ -111,14 +111,7 @@ jobs:
         working-directory: candidate-app
         env:
           EXPECTED_SHA: ${{ needs.authorize.outputs.target_sha }}
-        run: |
-          source "${GITHUB_WORKSPACE}/scripts-repo/.github/scripts/sanitize.sh"
-          EXPECTED_SHA="$(sanitize_hex_sha "$EXPECTED_SHA" "EXPECTED_SHA")"
-          ACTUAL_SHA="$(sanitize_hex_sha "$(git rev-parse HEAD)" "ACTUAL_SHA")"
-          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-            echo "::error::PR head changed after /preview was authorized (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA})"
-            exit 1
-          fi
+        run: node "${GITHUB_WORKSPACE}/scripts-repo/.github/scripts/verify-head-sha.mjs"
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -129,11 +122,7 @@ jobs:
         working-directory: candidate-app
         env:
           SUBPATH: ${{ needs.authorize.outputs.subpath }}
-        run: |
-          source "${GITHUB_WORKSPACE}/scripts-repo/.github/scripts/sanitize.sh"
-          SUBPATH="$(sanitize_subpath "$SUBPATH" "SUBPATH")"
-          npm ci
-          npm run build -- --progress=false --base-href="/ngx-mat-select-search/${SUBPATH}/"
+        run: node "${GITHUB_WORKSPACE}/scripts-repo/.github/scripts/build-candidate-demo.mjs"
 
       - name: Upload candidate demo static bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -176,7 +165,7 @@ jobs:
           CANDIDATE_DIST_DIR: ${{ github.workspace }}/candidate-dist
           SUBPATH: ${{ needs.authorize.outputs.subpath }}
           OUT_DIR: ${{ github.workspace }}/pages-site
-        run: bash master-app/.github/scripts/build-main-preview-pages.sh
+        run: node master-app/.github/scripts/build-main-preview-pages.mjs
 
       - name: Upload GitHub Pages preview artifact
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
@@ -233,7 +222,7 @@ jobs:
           LIB_REF: ${{ needs.authorize.outputs.target_ref }}
           EXPECTED_SHA: ${{ needs.authorize.outputs.target_sha }}
           SUBPATH: ${{ needs.authorize.outputs.subpath }}
-        run: bash scripts-repo/.github/scripts/dispatch-example-preview.sh
+        run: node scripts-repo/.github/scripts/dispatch-example-preview.mjs
 
   # Posts or updates the clickable preview URL(s) directly on the PR conversation.
   comment-preview:
@@ -265,4 +254,4 @@ jobs:
           MAIN_PREVIEW_URL: ${{ needs.deploy-main-preview.outputs.preview_url }}
           EXAMPLE_PREVIEW_URL: ${{ needs.deploy-example-preview.outputs.preview_url }}
           EXAMPLE_RUN_URL: ${{ needs.deploy-example-preview.outputs.run_url }}
-        run: bash scripts-repo/.github/scripts/comment-pr-preview.sh
+        run: node scripts-repo/.github/scripts/comment-pr-preview.mjs

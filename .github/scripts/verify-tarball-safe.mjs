@@ -3,203 +3,34 @@
  * Strictly validates a candidate ngx-mat-select-search .tgz tarball before
  * installation or publishing:
  * 1. Tar archive structure (`tar -ztvf` / `tar -ztf`):
- *    - Only regular files (`-`) and directories (`d`) — zero symlinks (`l`),
- *      hardlinks (`h`), devices, or FIFOs.
- *    - Every entry path is copy-reconstructed via `sanitizeRelPath` (blocking
- *      NUL bytes, control chars, Unicode lookalikes, leading `/`, `..`), resides
- *      under `package/`, and matches expected Angular partial-Ivy library paths
- *      (`package.json`, `README.md`, `LICENSE`, `fesm2022/*`, `esm2022/*`, `types/*`).
+ *    - Only regular files (`-`) and directories (`d`) — zero symlinks/hardlinks/devices/FIFOs.
+ *    - Zero duplicate entry paths (blocks tar shadowing attacks).
+ *    - Every entry path passes `relPath`, resides under `package/`, and matches
+ *      expected Angular partial-Ivy library paths (`package.json`, `README.md`,
+ *      `LICENSE*`, `fesm2022/*`, `esm2022/*`, `types/*`).
  * 2. Package manifest (`package/package.json`):
- *    - `name === 'ngx-mat-select-search'` (verified via copy-by-allowlist)
- *    - Valid semver `version` (reconstructed via `sanitizeSemver`, matching
+ *    - `name === 'ngx-mat-select-search'` and valid semver `version` (matching
  *      `EXPECTED_VERSION` when provided)
- *    - Zero `scripts`, `bin`, `directories` (non-empty), `optionalDependencies`,
+ *    - Zero `scripts`, non-empty `directories`, `bin`, `optionalDependencies`,
  *      `bundledDependencies`, `bundleDependencies`, `peerDependenciesMeta`,
  *      `overrides`, `resolutions`, `gypfile`, `workspaces`, `schematics`,
- *      `ng-update`, `ng-add`, `imports`, or `patchedDependencies`
- *    - `dependencies` contains ONLY `tslib` with a clean semver range
- *    - `peerDependencies` (if present) contains ONLY `@angular/material` with a
- *      clean `||`-separated semver range (blocks peer-install injection attacks).
+ *      `ng-update`, `ng-add`, `imports`, `patchedDependencies`, `patchDependencies`
+ *    - `dependencies` contains ONLY `tslib` with a non-prerelease semver range
+ *    - `peerDependencies` contains ONLY `@angular/material` with a non-prerelease
+ *      `||`-separated semver range union.
  *
  * Usage:
  *   TGZ_PATH=/path/to/pkg.tgz [EXPECTED_VERSION=9.1.0] node .github/scripts/verify-tarball-safe.mjs
- *
- * Outputs the validated, copy-reconstructed version to stdout (single line).
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import {
-  CHAR_MAPS,
-  copyAllowedChars,
-  makeCharMap,
-  sanitizeFilePath,
-  sanitizeRelPath,
-  sanitizeSemver,
-  sanitizeSemverRange,
-  sanitizeSemverRangeUnion,
-} from './sanitize.mjs';
+import { fileURLToPath } from 'node:url';
+import { filePath, relPath, semver, semverRange, semverRangeUnion } from './validate.mjs';
 
-const rawTgzPath = process.env['TGZ_PATH'] || '';
-if (!rawTgzPath) {
-  console.error('TGZ_PATH must be set');
-  process.exit(1);
-}
-
-const tgzPath = sanitizeFilePath(rawTgzPath, 'TGZ_PATH');
-if (!tgzPath.endsWith('.tgz') || !fs.existsSync(tgzPath) || !fs.lstatSync(tgzPath).isFile()) {
-  console.error('TGZ_PATH must point to an existing regular .tgz file');
-  process.exit(1);
-}
-
-const ALLOWED_TAR_TYPE_MAP = makeCharMap('-d');
-const ALLOWED_ROOT_FILES = new Set([
-  'package.json',
-  'README.md',
-  'LICENSE',
-  'LICENSE.md',
-  'LICENSE.txt',
-]);
+const ALLOWED_ROOT_FILES = new Set(['package.json', 'README.md', 'LICENSE', 'LICENSE.md', 'LICENSE.txt']);
 const ALLOWED_SUBDIRS = new Set(['fesm2022', 'esm2022', 'types']);
-const ALLOWED_FILE_SUFFIXES = [
-  '.mjs.map',
-  '.js.map',
-  '.d.mts',
-  '.d.ts',
-  '.mjs',
-  '.js',
-  '.json',
-];
-
-const hasAllowedLibrarySuffix = (filename) => {
-  for (const suffix of ALLOWED_FILE_SUFFIXES) {
-    if (filename.endsWith(suffix) && filename.length > suffix.length) {
-      return true;
-    }
-  }
-  return false;
-};
-
-// 1. Inspect tar entry types (reject symlinks, hardlinks, devices, FIFOs)
-const verboseList = execFileSync('tar', ['--force-local', '-ztvf', tgzPath], { encoding: 'utf8' })
-  .split('\n')
-  .filter((line) => line.length > 0);
-
-if (verboseList.length === 0) {
-  console.error('Refusing empty tarball');
-  process.exit(1);
-}
-
-for (let i = 0; i < verboseList.length; i++) {
-  const typeChar = verboseList[i].charAt(0);
-  if (ALLOWED_TAR_TYPE_MAP.get(typeChar) === undefined) {
-    console.error(`Refusing tarball entry #${i} with non-regular file type`);
-    process.exit(1);
-  }
-}
-
-// 2. Inspect raw tar entry paths via copy-by-allowlist (no regex-only validation)
-const entries = execFileSync('tar', ['--force-local', '-ztf', tgzPath], { encoding: 'utf8' })
-  .split('\n')
-  .filter((line) => line.length > 0);
-
-if (entries.length !== verboseList.length) {
-  console.error('Refusing tarball: entry count mismatch between verbose and plain listings');
-  process.exit(1);
-}
-
-const seenEntries = new Set();
-for (const rawEntry of entries) {
-  const cleanEntry = sanitizeRelPath(rawEntry, 'tarball entry', {
-    allowTrailingSlash: true,
-    maxLen: 256,
-  });
-  const isDir = cleanEntry.endsWith('/');
-  const trimmed = isDir ? cleanEntry.slice(0, -1) : cleanEntry;
-  if (seenEntries.has(trimmed)) {
-    console.error(`Refusing tarball with duplicate entry path: ${trimmed}`);
-    process.exit(1);
-  }
-  seenEntries.add(trimmed);
-  const segments = trimmed.split('/');
-
-  if (segments[0] !== 'package') {
-    console.error(`Refusing tarball entry outside package/: ${cleanEntry}`);
-    process.exit(1);
-  }
-  if (segments.length === 1) {
-    continue;
-  }
-  if (isDir) {
-    if (!ALLOWED_SUBDIRS.has(segments[1])) {
-      console.error(`Refusing unexpected directory inside library tarball: ${cleanEntry}`);
-      process.exit(1);
-    }
-    continue;
-  }
-  if (segments.length === 2) {
-    if (!ALLOWED_ROOT_FILES.has(segments[1])) {
-      console.error(`Refusing unexpected root file inside library tarball: ${cleanEntry}`);
-      process.exit(1);
-    }
-    continue;
-  }
-  const filename = segments[segments.length - 1];
-  if (!ALLOWED_SUBDIRS.has(segments[1]) || !hasAllowedLibrarySuffix(filename)) {
-    console.error(`Refusing unexpected file inside library tarball: ${cleanEntry}`);
-    process.exit(1);
-  }
-}
-
-// 3. Inspect package/package.json metadata
-const rawManifest = execFileSync(
-  'tar',
-  ['--force-local', '-xOf', tgzPath, 'package/package.json'],
-  { encoding: 'utf8' }
-);
-const pkg = JSON.parse(rawManifest);
-
-const cleanPkgName = copyAllowedChars(pkg.name, CHAR_MAPS.NPM_PKG_NAME, {
-  name: 'package.json name',
-  minLen: 1,
-  maxLen: 64,
-});
-if (cleanPkgName !== 'ngx-mat-select-search') {
-  console.error(`Refusing unexpected package name: ${cleanPkgName}`);
-  process.exit(1);
-}
-
-const cleanVersion = sanitizeSemver(pkg.version, 'package.json version', { allowBuild: false });
-
-const rawExpectedVersion = (process.env['EXPECTED_VERSION'] || '').trim();
-if (rawExpectedVersion) {
-  const cleanExpectedVersion = sanitizeSemver(rawExpectedVersion, 'EXPECTED_VERSION', {
-    allowBuild: false,
-  });
-  if (cleanVersion !== cleanExpectedVersion) {
-    console.error(
-      `Tarball version '${cleanVersion}' does not match EXPECTED_VERSION '${cleanExpectedVersion}'`
-    );
-    process.exit(1);
-  }
-}
-
-if (pkg.scripts && typeof pkg.scripts === 'object' && Object.keys(pkg.scripts).length > 0) {
-  console.error('Refusing tarball declaring package.json scripts');
-  process.exit(1);
-}
-
-if (
-  pkg.directories !== undefined &&
-  (typeof pkg.directories !== 'object' ||
-    pkg.directories === null ||
-    Array.isArray(pkg.directories) ||
-    Object.keys(pkg.directories).length > 0)
-) {
-  console.error('Refusing tarball declaring non-empty package.json directories field');
-  process.exit(1);
-}
-
-const forbiddenFields = [
+const ALLOWED_SUFFIXES = ['.mjs.map', '.js.map', '.d.mts', '.d.ts', '.mjs', '.js', '.json'];
+const FORBIDDEN_FIELDS = [
   'bin',
   'optionalDependencies',
   'bundledDependencies',
@@ -216,71 +47,132 @@ const forbiddenFields = [
   'patchedDependencies',
   'patchDependencies',
 ];
-for (const field of forbiddenFields) {
-  if (pkg[field] !== undefined && pkg[field] !== false) {
-    console.error(`Refusing tarball declaring forbidden package.json field '${field}'`);
+
+const isPlainObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
+const hasAllowedSuffix = (name) =>
+  ALLOWED_SUFFIXES.some((suffix) => name.endsWith(suffix) && name.length > suffix.length);
+
+export function verifyTarball(rawTgzPath, rawExpectedVersion = '') {
+  if (!rawTgzPath) throw new Error('TGZ_PATH must be set');
+  const tgzPath = filePath(rawTgzPath, 'TGZ_PATH');
+  if (!tgzPath.endsWith('.tgz') || !fs.existsSync(tgzPath) || !fs.lstatSync(tgzPath).isFile()) {
+    throw new Error('TGZ_PATH must point to an existing regular .tgz file');
+  }
+
+  // 1. Inspect tar entry types (reject symlinks, hardlinks, devices, FIFOs)
+  const verboseList = execFileSync('tar', ['--force-local', '-ztvf', tgzPath], { encoding: 'utf8' })
+    .split('\n')
+    .filter(Boolean);
+  if (verboseList.length === 0) throw new Error('Refusing empty tarball');
+
+  for (let i = 0; i < verboseList.length; i++) {
+    const typeChar = verboseList[i][0];
+    if (typeChar !== '-' && typeChar !== 'd') {
+      throw new Error(`Refusing tarball entry #${i} with non-regular file type`);
+    }
+  }
+
+  // 2. Validate every tar entry path, uniqueness, and allowlisted layout
+  const entries = execFileSync('tar', ['--force-local', '-ztf', tgzPath], { encoding: 'utf8' })
+    .split('\n')
+    .filter(Boolean);
+  if (entries.length !== verboseList.length) {
+    throw new Error('Refusing tarball: entry count mismatch between verbose and plain listings');
+  }
+
+  const seen = new Set();
+  for (const rawEntry of entries) {
+    const cleanEntry = relPath(rawEntry, 'tarball entry', { allowTrailingSlash: true, maxLen: 256 });
+    const isDir = cleanEntry.endsWith('/');
+    const trimmed = isDir ? cleanEntry.slice(0, -1) : cleanEntry;
+    if (seen.has(trimmed)) throw new Error(`Refusing tarball with duplicate entry path: ${trimmed}`);
+    seen.add(trimmed);
+
+    const segments = trimmed.split('/');
+    if (segments[0] !== 'package') throw new Error(`Refusing tarball entry outside package/: ${cleanEntry}`);
+    if (segments.length === 1) continue;
+    if (isDir) {
+      if (!ALLOWED_SUBDIRS.has(segments[1])) {
+        throw new Error(`Refusing unexpected directory inside library tarball: ${cleanEntry}`);
+      }
+      continue;
+    }
+    if (segments.length === 2) {
+      if (!ALLOWED_ROOT_FILES.has(segments[1])) {
+        throw new Error(`Refusing unexpected root file inside library tarball: ${cleanEntry}`);
+      }
+      continue;
+    }
+    const filename = segments[segments.length - 1];
+    if (!ALLOWED_SUBDIRS.has(segments[1]) || !hasAllowedSuffix(filename)) {
+      throw new Error(`Refusing unexpected file inside library tarball: ${cleanEntry}`);
+    }
+  }
+
+  // 3. Inspect package/package.json metadata
+  const rawManifest = execFileSync(
+    'tar',
+    ['--force-local', '-xOf', tgzPath, 'package/package.json'],
+    { encoding: 'utf8' }
+  );
+  const pkg = JSON.parse(rawManifest);
+  if (!isPlainObject(pkg) || pkg.name !== 'ngx-mat-select-search') {
+    throw new Error('Refusing tarball with unexpected or malformed package.json name');
+  }
+
+  const cleanVersion = semver(pkg.version, 'package.json version', { allowBuild: false });
+  const expected = String(rawExpectedVersion || '').trim();
+  if (expected) {
+    const cleanExpected = semver(expected, 'EXPECTED_VERSION', { allowBuild: false });
+    if (cleanVersion !== cleanExpected) {
+      throw new Error(`Tarball version '${cleanVersion}' does not match EXPECTED_VERSION '${cleanExpected}'`);
+    }
+  }
+
+  if (pkg.scripts !== undefined && (!isPlainObject(pkg.scripts) || Object.keys(pkg.scripts).length > 0)) {
+    throw new Error('Refusing tarball declaring package.json scripts');
+  }
+  if (pkg.directories !== undefined && (!isPlainObject(pkg.directories) || Object.keys(pkg.directories).length > 0)) {
+    throw new Error('Refusing tarball declaring non-empty package.json directories field');
+  }
+  for (const field of FORBIDDEN_FIELDS) {
+    if (pkg[field] !== undefined && pkg[field] !== false) {
+      throw new Error(`Refusing tarball declaring forbidden package.json field '${field}'`);
+    }
+  }
+
+  if (pkg.dependencies !== undefined && !isPlainObject(pkg.dependencies)) {
+    throw new Error('Refusing tarball with malformed package.json dependencies field');
+  }
+  for (const [dep, spec] of Object.entries(pkg.dependencies || {})) {
+    if (dep !== 'tslib') {
+      throw new Error("Refusing tarball with unexpected runtime dependency (only 'tslib' allowed)");
+    }
+    const cleanRange = semverRange(spec, 'dependencies.tslib');
+    if (cleanRange.includes('-')) throw new Error(`Refusing tarball with prerelease tslib range '${cleanRange}'`);
+  }
+
+  if (pkg.peerDependencies !== undefined && !isPlainObject(pkg.peerDependencies)) {
+    throw new Error('Refusing tarball with malformed package.json peerDependencies field');
+  }
+  for (const [peer, spec] of Object.entries(pkg.peerDependencies || {})) {
+    if (peer !== '@angular/material') {
+      throw new Error("Refusing tarball with unexpected peerDependency (only '@angular/material' allowed)");
+    }
+    semverRangeUnion(spec, 'peerDependencies.@angular/material', { allowPrerelease: false });
+  }
+
+  return cleanVersion;
+}
+
+const isMain =
+  process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+if (isMain) {
+  try {
+    const version = verifyTarball(process.env['TGZ_PATH'] || '', process.env['EXPECTED_VERSION'] || '');
+    process.stdout.write(`${version}\n`);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
     process.exit(1);
   }
 }
-
-if (
-  pkg.dependencies !== undefined &&
-  (typeof pkg.dependencies !== 'object' ||
-    pkg.dependencies === null ||
-    Array.isArray(pkg.dependencies))
-) {
-  console.error('Refusing tarball with malformed package.json dependencies field');
-  process.exit(1);
-}
-
-const deps = pkg.dependencies || {};
-const depKeys = Object.keys(deps);
-for (const rawKey of depKeys) {
-  const cleanKey = copyAllowedChars(rawKey, CHAR_MAPS.NPM_PKG_NAME, {
-    name: 'package.json dependency name',
-    minLen: 1,
-    maxLen: 64,
-  });
-  if (cleanKey !== 'tslib') {
-    console.error(
-      `Refusing tarball with unexpected runtime dependency '${cleanKey}' (only 'tslib' allowed)`
-    );
-    process.exit(1);
-  }
-  const cleanRange = sanitizeSemverRange(deps[rawKey], 'dependencies.tslib');
-  if (cleanRange.includes('-')) {
-    console.error(`Refusing tarball with prerelease tslib range '${cleanRange}'`);
-    process.exit(1);
-  }
-}
-
-if (
-  pkg.peerDependencies !== undefined &&
-  (typeof pkg.peerDependencies !== 'object' ||
-    pkg.peerDependencies === null ||
-    Array.isArray(pkg.peerDependencies))
-) {
-  console.error('Refusing tarball with malformed package.json peerDependencies field');
-  process.exit(1);
-}
-
-const peerDeps = pkg.peerDependencies || {};
-const peerDepKeys = Object.keys(peerDeps);
-for (const rawKey of peerDepKeys) {
-  const cleanKey = copyAllowedChars(rawKey, CHAR_MAPS.NPM_SCOPED_PKG_NAME, {
-    name: 'package.json peerDependency name',
-    minLen: 1,
-    maxLen: 64,
-  });
-  if (cleanKey !== '@angular/material') {
-    console.error(
-      `Refusing tarball with unexpected peerDependency '${cleanKey}' (only '@angular/material' allowed)`
-    );
-    process.exit(1);
-  }
-  sanitizeSemverRangeUnion(peerDeps[rawKey], 'peerDependencies.@angular/material', {
-    allowPrerelease: false,
-  });
-}
-
-process.stdout.write(`${cleanVersion}\n`);
