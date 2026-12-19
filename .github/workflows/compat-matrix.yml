@@ -50,7 +50,7 @@ jobs:
           OUTPUT_DIR: ${{ github.workspace }}/artifacts
         run: |
           npm ci
-          bash .github/scripts/pack-library.sh
+          node .github/scripts/pack-library.mjs
 
       - name: Upload packed tarball
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -135,18 +135,20 @@ jobs:
         env:
           APP_DIR: ${{ github.workspace }}/example-app
           TGZ_DIR: ${{ github.workspace }}/candidate-pkg
-          SCRIPTS_DIR: ${{ github.workspace }}/scripts-repo/.github/scripts
-        run: bash scripts-repo/.github/scripts/install-and-build-compat-app.sh
+        run: node scripts-repo/.github/scripts/install-and-build-compat-app.mjs
 
-      # Switch to Node 24 for the Playwright E2E runner and static-server.mjs.
+      # Switch to Node 24 for the Playwright E2E runner and e2e/serve-dist.mjs.
       - name: Setup Node.js 24 for Playwright E2E runner
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.x"
 
       - name: Serve built app and run Playwright E2E (Angular ${{ matrix.angular }})
+        working-directory: e2e-runner
         env:
-          SERVE_DIR: ${{ github.workspace }}/example-app/${{ matrix.dist_dir }}
-          E2E_DIR: ${{ github.workspace }}/e2e-runner
-          SCRIPTS_DIR: ${{ github.workspace }}/scripts-repo/.github/scripts
-        run: bash scripts-repo/.github/scripts/serve-and-run-e2e.sh
+          E2E_SERVE_DIST: "1"
+          DIST_DIR: ${{ github.workspace }}/example-app/${{ matrix.dist_dir }}
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run e2e

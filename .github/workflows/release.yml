@@ -1,9 +1,10 @@
-# Automated release, pre-release preview, PR preview, and npm OIDC publish pipeline.
+# Automated release, pre-release verification, and npm OIDC staging pipeline.
+# (PR previews are handled exclusively by `.github/workflows/pr-preview.yml`.)
 #
 # Modes:
 # - Push to `master` (default):
-#     1. `release-please` opens/updates the Release PR (CHANGELOG.md, package.json,
-#        package-lock.json, MatSelectSearchVersion) or cuts a GitHub Release when
+#     1. `release-please` opens/updates the Release PR (`CHANGELOG.md`, `package.json`,
+#        `package-lock.json`, `MatSelectSearchVersion`) or cuts a GitHub Release when
 #        the Release PR is merged.
 #     2. `build-candidate` runs lint, unit tests, and packs the candidate `.tgz`.
 #     3. `preview-and-e2e` deploys the candidate `.tgz` into `ngx-mat-select-search-example`
@@ -12,26 +13,21 @@
 #        GitHub Environment for maintainer approval, then stages the tarball via
 #        stage-only npm OIDC Trusted Publishing (`npm stage publish --provenance`,
 #        no static NPM_TOKEN). The maintainer then approves the staged version
-#        with 2FA on npmjs.com (or `npm stage approve`), and can optionally run
+#        with 2FA on npmjs.com (or `npm stage approve`), and can run
 #        `mode: sync-example` to open a PR updating StackBlitz.
 #
-# - Manual `workflow_dispatch` (`mode: preview`):
-#     Lets a maintainer deploy a preview of ANY branch/PR (e.g. `ref: pull/657/head`,
-#     `subpath: pr-657`) to:
-#       - Main repo demo:   https://bithost-gmbh.github.io/ngx-mat-select-search/<subpath>/
-#       - Example app:      https://bithost-gmbh.github.io/ngx-mat-select-search-example/<subpath>/
-#     while keeping `/` (main repo) and `/master/` (example repo) intact.
+# - Manual `workflow_dispatch`:
+#     - `release-please` — manually re-run release-please
+#     - `publish`        — verify and stage a master-reachable tag/ref on npm (supports custom `npm_tag`, e.g. `next`)
+#     - `sync-example`   — open an automated E2E-verified PR in `ngx-mat-select-search-example` after 2FA approval on npm
 #
 # Security & job-isolation model (only maintainers are trusted):
 # - Never triggered by `pull_request` or `pull_request_target`.
-# - Untrusted PR code (when a maintainer manually previews `pull/<N>/head`) runs ONLY
-#   in `build-candidate` and `build-main-preview` with `contents: read` and ZERO secrets.
-# - Privileged jobs (`preview-and-e2e`, `publish-npm`, `sync-example-repo`) run on fresh
-#   VMs and check out `.github/scripts/` strictly from `master`, so a PR cannot tamper
-#   with scripts that handle `EXAMPLE_REPO_TOKEN`, `pull-requests: write`, or OIDC publish.
-# - Maintainers should still inspect an external PR's diff before triggering a preview
-#   deployment to GitHub Pages.
-name: Release & Preview
+# - `build-candidate` runs with `contents: read`, ZERO secrets, `persist-credentials: false`,
+#   no `cache: npm`, and verifies `HEAD == target_sha` via `verify-head-sha.mjs` before `npm ci`.
+# - Privileged jobs (`preview-and-e2e`, `comment-release-pr`, `publish-npm`, `sync-example-repo`)
+#   run on fresh VMs checking out `.github/scripts/` strictly from `master`.
+name: Release
 
 on:
   push:
@@ -40,47 +36,30 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Workflow mode: preview (PR/branch preview), release-please, publish (verify & stage on npm), or sync-example (PR example repo after npm 2FA approval)"
+        description: "Workflow mode: release-please, publish (verify & stage on npm), or sync-example (PR example repo after npm 2FA approval)"
         required: true
-        default: "preview"
+        default: "release-please"
         type: choice
         options:
-          - preview
           - release-please
           - publish
           - sync-example
       ref:
-        description: "Git ref to test/stage (branch, tag, SHA, or pull/<PR#>/head; for sync-example, optional semver defaulting to master package.json)"
+        description: "Git ref to stage in publish mode (branch/tag/SHA reachable from master); for sync-example, optional semver defaulting to master package.json"
         required: false
         default: ""
         type: string
       expected_sha:
-        description: "Optional reviewed commit SHA (or 7+ char prefix) to pin target_ref against before building (TOCTOU guard)"
+        description: "Optional reviewed commit SHA (or 7+ char prefix) to pin ref against before building (TOCTOU guard)"
         required: false
         default: ""
         type: string
-      subpath:
-        description: "Preview URL subpath (e.g. pr-657; auto-derived for pull/<PR#>/head, otherwise 'prerelease'; never 'master')"
-        required: false
-        default: ""
-        type: string
-      deploy_main_demo:
-        description: "In preview mode: deploy the main repo demo under /ngx-mat-select-search/<subpath>/"
-        required: false
-        default: true
-        type: boolean
-      deploy_example_app:
-        description: "In preview mode: also build & deploy ngx-mat-select-search-example under /<subpath>/ with live E2E"
-        required: false
-        default: true
-        type: boolean
       npm_tag:
         description: "npm dist-tag (e.g. latest or next) when mode is publish"
         required: false
         default: "latest"
         type: string
 
-# Default least-privilege permissions; escalated per job only where strictly needed.
 permissions:
   contents: read
 
@@ -125,7 +104,7 @@ jobs:
           PR_JSON: ${{ steps.release.outputs.pr }}
         run: node scripts-repo/.github/scripts/parse-release-pr.mjs
 
-  # 2. Validate and resolve `target_ref`, immutable `target_sha`, and `subpath` using trusted scripts from `master`.
+  # 2. Validate and resolve `target_ref` and immutable `target_sha` using trusted scripts from `master`.
   resolve-target:
     name: Resolve & Validate Target Ref
     needs: release-please
@@ -134,14 +113,13 @@ jobs:
       (needs.release-please.result == 'success' || needs.release-please.result == 'skipped') && (
         needs.release-please.outputs.release_created == 'true' ||
         needs.release-please.outputs.prs_created == 'true' ||
-        (github.event_name == 'workflow_dispatch' && (inputs.mode == 'preview' || inputs.mode == 'publish'))
+        (github.event_name == 'workflow_dispatch' && inputs.mode == 'publish')
       )
     runs-on: ubuntu-latest
     outputs:
       target_ref: ${{ steps.resolve.outputs.target_ref }}
       target_sha: ${{ steps.resolve.outputs.target_sha }}
       subpath: ${{ steps.resolve.outputs.subpath }}
-      pr_number: ${{ steps.resolve.outputs.pr_number }}
     steps:
       - name: Checkout trusted scripts from master
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -151,7 +129,7 @@ jobs:
           path: scripts-repo
           persist-credentials: false
 
-      - name: Resolve target ref, immutable SHA, and preview subpath
+      - name: Resolve target ref and immutable SHA
         id: resolve
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -159,15 +137,14 @@ jobs:
           INPUT_MODE: ${{ inputs.mode }}
           INPUT_REF: ${{ inputs.ref }}
           INPUT_EXPECTED_SHA: ${{ inputs.expected_sha }}
-          INPUT_SUBPATH: ${{ inputs.subpath }}
           RELEASE_CREATED: ${{ needs.release-please.outputs.release_created }}
           RELEASE_SHA: ${{ needs.release-please.outputs.sha }}
           RELEASE_TAG: ${{ needs.release-please.outputs.tag_name }}
           PR_BRANCH: ${{ needs.release-please.outputs.pr_branch }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
-        run: bash scripts-repo/.github/scripts/resolve-release-target.sh
+        run: node scripts-repo/.github/scripts/resolve-release-target.mjs
 
-  # 3. Isolated untrusted build VM (read-only token, ZERO secrets, no master cache):
+  # 3. Isolated build VM (read-only token, ZERO secrets, no master cache):
   #    verifies HEAD == target_sha, lints, tests, and packs the candidate .tgz tarball.
   build-candidate:
     name: Build, Test & Pack Candidate Library
@@ -197,17 +174,8 @@ jobs:
         working-directory: candidate
         env:
           EXPECTED_SHA: ${{ needs.resolve-target.outputs.target_sha }}
-        run: |
-          source "${GITHUB_WORKSPACE}/scripts-repo/.github/scripts/sanitize.sh"
-          EXPECTED_SHA="$(sanitize_hex_sha "$EXPECTED_SHA" "EXPECTED_SHA")"
-          ACTUAL_SHA="$(sanitize_hex_sha "$(git rev-parse HEAD)" "ACTUAL_SHA")"
-          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-            echo "::error::Candidate ref changed after resolution (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA})"
-            exit 1
-          fi
+        run: node "${GITHUB_WORKSPACE}/scripts-repo/.github/scripts/verify-head-sha.mjs"
 
-      # Deliberately omits `cache: npm` so untrusted PR previews run on branch `master`
-      # cannot write into the `refs/heads/master` Actions cache scope.
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -223,7 +191,7 @@ jobs:
           npm ci
           npm run lint
           npm run test.ci
-          bash "${GITHUB_WORKSPACE}/scripts-repo/.github/scripts/pack-library.sh"
+          node "${GITHUB_WORKSPACE}/scripts-repo/.github/scripts/pack-library.mjs"
 
       - name: Upload release package artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -232,146 +200,16 @@ jobs:
           path: artifacts/*.tgz
           retention-days: 14
 
-  # 4a. Isolated untrusted VM (ZERO secrets, no master cache): builds ONLY the
-  #     candidate demo app under /ngx-mat-select-search/<subpath>/ and uploads
-  #     static dist/browser files. Cannot touch the live `/` master build.
-  build-candidate-demo:
-    name: Build Candidate Demo
-    needs: resolve-target
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'preview' && inputs.deploy_main_demo
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout candidate ref for preview
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.resolve-target.outputs.target_ref }}
-          path: candidate-app
-          persist-credentials: false
-
-      - name: Checkout trusted scripts from master
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: master
-          sparse-checkout: .github/scripts
-          path: scripts-repo
-          persist-credentials: false
-
-      - name: Verify checked-out commit matches resolved SHA
-        working-directory: candidate-app
-        env:
-          EXPECTED_SHA: ${{ needs.resolve-target.outputs.target_sha }}
-        run: |
-          source "${GITHUB_WORKSPACE}/scripts-repo/.github/scripts/sanitize.sh"
-          EXPECTED_SHA="$(sanitize_hex_sha "$EXPECTED_SHA" "EXPECTED_SHA")"
-          ACTUAL_SHA="$(sanitize_hex_sha "$(git rev-parse HEAD)" "ACTUAL_SHA")"
-          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-            echo "::error::Candidate ref changed after resolution (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA})"
-            exit 1
-          fi
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24.x"
-
-      - name: Build candidate demo bundle
-        working-directory: candidate-app
-        env:
-          SUBPATH: ${{ needs.resolve-target.outputs.subpath }}
-        run: |
-          source "${GITHUB_WORKSPACE}/scripts-repo/.github/scripts/sanitize.sh"
-          SUBPATH="$(sanitize_subpath "$SUBPATH" "SUBPATH")"
-          npm ci
-          npm run build -- --progress=false --base-href="/ngx-mat-select-search/${SUBPATH}/"
-
-      - name: Upload candidate demo static bundle
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: candidate-demo-dist
-          path: candidate-app/dist/browser
-          retention-days: 1
-
-  # 4b. Clean trusted VM: builds `/` from `master` and copies pre-built static files
-  #     from `candidate-demo-dist` into `/<subpath>/` without running candidate code.
-  assemble-main-preview:
-    name: Assemble Main Demo Preview
-    needs: [resolve-target, build-candidate-demo]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout master (preserves live root demo and provides trusted scripts)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: master
-          path: master-app
-          persist-credentials: false
-
-      - name: Download candidate demo static bundle
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: candidate-demo-dist
-          path: candidate-dist
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24.x"
-          cache: npm
-          cache-dependency-path: master-app/package-lock.json
-
-      - name: Assemble combined GitHub Pages site (root=/ and preview=/<subpath>/)
-        env:
-          MASTER_DIR: ${{ github.workspace }}/master-app
-          CANDIDATE_DIST_DIR: ${{ github.workspace }}/candidate-dist
-          SUBPATH: ${{ needs.resolve-target.outputs.subpath }}
-          OUT_DIR: ${{ github.workspace }}/pages-site
-        run: bash master-app/.github/scripts/build-main-preview-pages.sh
-
-      - name: Upload GitHub Pages preview artifact
-        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
-        with:
-          path: pages-site
-
-  # 4c. Deploys the static main-repo preview artifact to GitHub Pages (executes zero repo code).
-  deploy-main-preview:
-    name: Deploy Main Demo Preview
-    needs: [resolve-target, assemble-main-preview]
-    runs-on: ubuntu-latest
-    concurrency:
-      group: pages-deploy
-      cancel-in-progress: false
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: https://bithost-gmbh.github.io/ngx-mat-select-search/${{ needs.resolve-target.outputs.subpath }}/
-    outputs:
-      preview_url: https://bithost-gmbh.github.io/ngx-mat-select-search/${{ needs.resolve-target.outputs.subpath }}/
-    steps:
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-
-      - name: Deploy to GitHub Pages
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-
-  # 5a. Read-only VM (`contents: read` ONLY, zero write permissions on this repo):
-  #     dispatches online preview + live Playwright E2E in ngx-mat-select-search-example
-  #     (falling back to local E2E with strict tarball verification if EXAMPLE_REPO_TOKEN is unset).
+  # 4. Read-only VM (`contents: read` ONLY): dispatches online `/prerelease/` preview
+  #    + live Playwright E2E in ngx-mat-select-search-example (falling back to local E2E
+  #    with strict tarball verification if EXAMPLE_REPO_TOKEN is unset).
   preview-and-e2e:
     name: Online Example Preview & Playwright E2E
     needs: [release-please, resolve-target, build-candidate]
     if: |
       always() &&
       needs.resolve-target.result == 'success' &&
-      needs.build-candidate.result == 'success' && (
-        github.event_name != 'workflow_dispatch' ||
-        inputs.mode != 'preview' ||
-        inputs.deploy_example_app
-      )
+      needs.build-candidate.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -396,10 +234,9 @@ jobs:
           EXPECTED_SHA: ${{ needs.resolve-target.outputs.target_sha }}
           EXPECTED_VERSION: ${{ needs.build-candidate.outputs.version }}
           SUBPATH: ${{ needs.resolve-target.outputs.subpath }}
-        run: bash scripts-repo/.github/scripts/dispatch-example-preview.sh
+        run: node scripts-repo/.github/scripts/dispatch-example-preview.mjs
 
-      # Fallback when EXAMPLE_REPO_TOKEN is not configured: verify the exact packed .tgz locally
-      # without `cache: npm` (so fallback runs never write to `refs/heads/master` cache).
+      # Fallback when EXAMPLE_REPO_TOKEN is not configured: verify the exact packed .tgz locally.
       - name: Checkout example repository (local E2E fallback)
         if: steps.online-preview.outputs.online_deployed != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -427,12 +264,11 @@ jobs:
         env:
           EXAMPLE_DIR: ${{ github.workspace }}/example
           TGZ_DIR: ${{ github.workspace }}/candidate-pkg
-          SCRIPTS_DIR: ${{ github.workspace }}/scripts-repo/.github/scripts
           EXPECTED_LIB_VERSION: ${{ needs.build-candidate.outputs.version }}
-        run: bash scripts-repo/.github/scripts/install-tarball-and-e2e.sh
+        run: node scripts-repo/.github/scripts/install-tarball-and-e2e.mjs
 
-  # 5b. Dedicated privilege-separated VM (`pull-requests: write`, executes zero artifacts):
-  #     posts pre-release verification summary onto the active Release PR.
+  # 5. Dedicated privilege-separated VM (`pull-requests: write`, executes zero artifacts):
+  #    posts pre-release verification summary onto the active Release PR.
   comment-release-pr:
     name: Comment Preview Status on Release PR
     needs: [release-please, build-candidate, preview-and-e2e]
@@ -461,49 +297,9 @@ jobs:
           ONLINE_DEPLOYED: ${{ needs.preview-and-e2e.outputs.online_deployed }}
           PREVIEW_URL: ${{ needs.preview-and-e2e.outputs.preview_url }}
           RUN_URL: ${{ needs.preview-and-e2e.outputs.run_url }}
-        run: bash scripts-repo/.github/scripts/comment-release-pr.sh
-
-  # 5c. When a maintainer runs manual `mode: preview` for a PR (`pull/<N>/head`),
-  #     automatically post/update the clickable preview link(s) directly on that PR.
-  comment-pr-preview:
-    name: Comment Preview Links on PR
-    needs: [resolve-target, deploy-main-preview, preview-and-e2e]
-    if: |
-      always() &&
-      github.event_name == 'workflow_dispatch' &&
-      inputs.mode == 'preview' &&
-      needs.resolve-target.outputs.pr_number != '' &&
-      (needs.deploy-main-preview.result == 'success' || needs.preview-and-e2e.result == 'success') &&
-      needs.deploy-main-preview.result != 'failure' &&
-      needs.preview-and-e2e.result != 'failure'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
-    steps:
-      - name: Checkout trusted scripts from master
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: master
-          sparse-checkout: .github/scripts
-          path: scripts-repo
-          persist-credentials: false
-
-      - name: Post or update preview links on PR
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ needs.resolve-target.outputs.pr_number }}
-          TARGET_SHA: ${{ needs.resolve-target.outputs.target_sha }}
-          MAIN_PREVIEW_URL: ${{ needs.deploy-main-preview.outputs.preview_url }}
-          EXAMPLE_PREVIEW_URL: ${{ needs.preview-and-e2e.outputs.preview_url }}
-          EXAMPLE_RUN_URL: ${{ needs.preview-and-e2e.outputs.run_url }}
-        run: bash scripts-repo/.github/scripts/comment-pr-preview.sh
+        run: node scripts-repo/.github/scripts/comment-release-pr.mjs
 
   # 6. Approval-gated npm staging using stage-only OIDC Trusted Publishing (no NPM_TOKEN).
-  #    Runs ONLY after a GitHub Release is cut (or explicit maintainer `mode: publish`),
-  #    and is further restricted by the `npm-publish` environment (`master` + required reviewer).
-  #    The tarball is uploaded to npm's staging queue (`npm stage publish`) and stays
-  #    non-public until a maintainer approves it with 2FA on npmjs.com or via `npm stage approve`.
   publish-npm:
     name: Stage on npm (OIDC Trusted Publishing)
     needs: [release-please, build-candidate, preview-and-e2e]
@@ -547,13 +343,12 @@ jobs:
       - name: Verify tarball and stage on npm with provenance
         env:
           PACKAGE_DIR: ${{ github.workspace }}/release-package
-          SCRIPTS_DIR: ${{ github.workspace }}/scripts-repo/.github/scripts
           EXPECTED_VERSION: ${{ needs.release-please.outputs.version || needs.build-candidate.outputs.version }}
           NPM_TAG: ${{ inputs.npm_tag || 'latest' }}
-        run: bash scripts-repo/.github/scripts/publish-npm.sh
+        run: node scripts-repo/.github/scripts/publish-npm.mjs
 
-  # 7. After approving a staged release with 2FA on npmjs.com, a maintainer can run
-  #    `mode: sync-example` to open an E2E-verified PR updating StackBlitz in the example repo.
+  # 7. After approving a staged release with 2FA on npmjs.com, run `mode: sync-example`
+  #    to open an E2E-verified PR updating StackBlitz in the example repo.
   sync-example-repo:
     name: Open Sync PR in Example Repository
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'sync-example'
@@ -575,4 +370,4 @@ jobs:
           EXAMPLE_REPO_TOKEN: ${{ secrets.EXAMPLE_REPO_TOKEN }}
           VERSION: ${{ inputs.ref }}
           PACKAGE_JSON: ${{ github.workspace }}/scripts-repo/package.json
-        run: bash scripts-repo/.github/scripts/dispatch-example-sync.sh
+        run: node scripts-repo/.github/scripts/dispatch-example-sync.mjs

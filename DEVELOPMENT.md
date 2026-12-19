@@ -30,41 +30,13 @@ npm run build-lib          # Build partial-Ivy npm package into dist-lib/
 
 ## Triggering a Live Build Preview Directly from Any PR (Maintainers)
 
-### Fast path: comment `/preview` directly on the PR (recommended)
-
 You don't need to leave the PR page or build the example app:
 
 1. Inspect the PR diff first.
 2. Comment **`/preview`** — or **`/preview <sha>`** (recommended for external forks to pin the exact reviewed 7+ char commit SHA) — directly on the PR. Restricted before runner startup by a repository GitHub Actions Policy (`Settings -> Actions -> Policies`, Write/Maintain/Admin roles & `issue_comment` only) with YAML `author_association` + GitHub API permission defense-in-depth, `.github/workflows/pr-preview.yml` validates the command, open PR state, and TOCTOU push timestamps (rejecting fork pushes/force-pushes at or after the comment), reacts with 👀, builds the demo in an isolated zero-secret VM, deploys `https://bithost-gmbh.github.io/ngx-mat-select-search/pr-<PR_NUMBER>/` (leaving live `/` intact), and **posts (or updates in-place) the clickable link directly on the PR**.
 3. Want the example app + live Playwright E2E too? Comment **`/preview --with-example`** (or **`/preview <sha> --with-example`**) instead (also deploys `https://bithost-gmbh.github.io/ngx-mat-select-search-example/pr-<PR_NUMBER>/`).
 
-### Manual alternative (`Actions -> Release & Preview -> Run workflow`)
-
-For arbitrary branches/tags or custom subpaths, run `release.yml` on branch **`master`** (when `ref` is `pull/<PR_NUMBER>/head`, it also auto-posts/updates the preview link comment directly on the PR):
-
-| Input | Value |
-|---|---|
-| **`mode`** | `preview` |
-| **`ref`** | `pull/<PR_NUMBER>/head` (or any branch name, e.g. `feat/my-branch`) |
-| **`expected_sha`** | Optional reviewed commit SHA (or 7+ char prefix) to verify before building (TOCTOU guard) |
-| **`subpath`** | Leave empty to auto-derive `pr-<PR_NUMBER>` (for `pull/<PR_NUMBER>/head`), or provide a lowercase slug like `pr-657` *(never `master` or `prerelease`)* |
-| **`deploy_main_demo`** | `true` (default) — deploys the main repo demo to `https://bithost-gmbh.github.io/ngx-mat-select-search/<subpath>/` while preserving `/` |
-| **`deploy_example_app`** | `true` (default) — optionally also builds the PR's `.tgz` into `ngx-mat-select-search-example`, deploys it to `https://bithost-gmbh.github.io/ngx-mat-select-search-example/<subpath>/` (preserving `/master/`), and runs live Playwright E2E against it |
-
-Or via GitHub CLI:
-
-```bash
-gh workflow run release.yml \
-  -R bithost-gmbh/ngx-mat-select-search \
-  --ref master \
-  -f mode=preview \
-  -f ref=pull/657/head \
-  -f expected_sha=<reviewed-sha> \
-  -f deploy_main_demo=true \
-  -f deploy_example_app=false
-```
-
-> **Security note**: Untrusted PR code runs strictly in isolated build VMs (`contents: read`, zero secrets, `persist-credentials: false`, no `cache: npm`), and both `pr-preview.yml` and `release.yml` verify `HEAD == target_sha` before `npm ci`. Because GitHub Pages previews share the `https://bithost-gmbh.github.io` origin (and `issue_comment` / `workflow_dispatch` runs execute on `refs/heads/master`), always inspect an external PR's diff first and prefer `/preview <sha>` (or `expected_sha`) to pin the reviewed commit.
+> **Security note**: Untrusted PR code runs strictly in isolated build VMs (`contents: read`, zero secrets, `persist-credentials: false`, no `cache: npm`), and `pr-preview.yml` verifies `HEAD == target_sha` via `verify-head-sha.mjs` before `npm ci`. Because GitHub Pages previews share the `https://bithost-gmbh.github.io` origin (and `issue_comment` runs execute workflow code on `refs/heads/master`), always inspect an external PR's diff first and prefer `/preview <sha>` to pin the reviewed commit.
 
 ## Release Process (End-to-End)
 
@@ -73,7 +45,7 @@ Releases run entirely in GitHub Actions — **never run `npm publish` locally**.
 1. **Merge changes to `master`** using squash-merge with Conventional Commit titles.
 2. **Review the automated Release PR & live `/prerelease/` preview**:
    - `release-please` automatically opens/updates a Release PR (`chore(master): release X.Y.Z`) updating `CHANGELOG.md`, `package.json`, `package-lock.json`, `.release-please-manifest.json`, and `MatSelectSearchVersion`.
-   - `Release & Preview` builds and packs the candidate `.tgz`, deploys it to `https://bithost-gmbh.github.io/ngx-mat-select-search-example/prerelease/`, runs live Playwright E2E against it, and comments the preview + E2E run links directly on the Release PR.
+   - `Release` builds and packs the candidate `.tgz`, deploys it to `https://bithost-gmbh.github.io/ngx-mat-select-search-example/prerelease/`, runs live Playwright E2E against it, and comments the preview + E2E run links directly on the Release PR.
 3. **Trigger checks & squash-merge the Release PR** (keeping title `chore(master): release X.Y.Z`):
    - Because `release-please` opens PRs with `GITHUB_TOKEN` (minimizing PAT blast radius), close & reopen the Release PR (or click **Update branch** if behind `master` — handled automatically by the maintainer skill) so required CI checks run and pass, then squash-merge it.
 4. **Approve staging on GitHub Actions**:
@@ -83,12 +55,12 @@ Releases run entirely in GitHub Actions — **never run `npm publish` locally**.
    - The staged version is **not publicly installable yet**.
    - Open your **Staged Packages** tab on [npmjs.com](https://www.npmjs.com/) (or run `npm stage list ngx-mat-select-search` + `npm stage approve <stage-id>`) and approve with **2FA** to make it live.
 6. **Sync `ngx-mat-select-search-example` & StackBlitz**:
-   - Once the new version is live on npm, run **Actions -> Release & Preview -> Run workflow** on `master` with **`mode: sync-example`** (leave `ref` empty to use `master`'s `package.json` version, or enter a specific semver).
+   - Once the new version is live on npm, run **Actions -> Release -> Run workflow** on `master` with **`mode: sync-example`** (leave `ref` empty to use `master`'s `package.json` version, or enter a specific semver).
    - That dispatches `sync-package.yml` in `bithost-gmbh/ngx-mat-select-search-example`, which verifies production build + Playwright E2E and opens an update PR. Merge it to update `/master/` and StackBlitz.
 
 ### Publishing a Pre-release Tag (Optional)
 
-To stage a release under a custom npm dist-tag such as `next`, run **Actions -> Release & Preview -> Run workflow** on `master` with `mode: publish`, `ref: <tag-or-branch>`, and `npm_tag: next`.
+To stage a release under a custom npm dist-tag such as `next`, run **Actions -> Release -> Run workflow** on `master` with `mode: publish`, `ref: <tag-or-branch>`, and `npm_tag: next`.
 
 ## Angular Upgrades & Backwards Compatibility
 

@@ -40,7 +40,6 @@ When asked to review an open PR (`gh pr view <N> -R bithost-gmbh/ngx-mat-select-
 
 ## 2. Triggering a Live PR Demo Preview
 
-### Fast path (directly on the PR — main demo only, ~2 min)
 Once the user confirms after diff review, comment `/preview <7-char-head-sha>` (pinning the reviewed commit SHA to prevent TOCTOU force-push races) on the PR:
 
 ```bash
@@ -49,20 +48,6 @@ gh pr comment <PR_NUMBER> -R bithost-gmbh/ngx-mat-select-search --body "/preview
 
 - Workflow `.github/workflows/pr-preview.yml` is restricted to maintainers (`Write`/`Maintain`/`Admin` roles, `issue_comment` only) by a repository GitHub Actions Policy (`Settings -> Actions -> Policies`) with YAML `author_association` + GitHub API permission defense-in-depth; it validates `/preview` (and optional `<sha>` prefix, or checks fork `pushed_at` / PR force-push timeline timestamps against `comment.created_at`) and open PR state, reacts with 👀, pins the exact `head.sha`, builds in an isolated zero-secret VM, preserves live `/`, deploys `/pr-<PR_NUMBER>/`, and posts (or updates in-place) the clickable link directly on the PR.
 - Comment `/preview <HEAD_SHA_PREFIX> --with-example` (or `/preview --with-example`) to also pack the `.tgz` into `ngx-mat-select-search-example`, deploy `https://bithost-gmbh.github.io/ngx-mat-select-search-example/pr-<PR_NUMBER>/`, and run live Playwright E2E.
-
-### Manual fallback (`workflow_dispatch` on `release.yml`)
-Useful for testing arbitrary branches/tags or custom subpaths (also auto-posts/updates the preview link comment on the PR when `ref` is `pull/<PR_NUMBER>/head`):
-
-```bash
-gh workflow run release.yml \
-  -R bithost-gmbh/ngx-mat-select-search \
-  --ref master \
-  -f mode=preview \
-  -f ref=pull/<PR_NUMBER>/head \
-  -f expected_sha=<HEAD_SHA_PREFIX> \
-  -f deploy_main_demo=true \
-  -f deploy_example_app=false
-```
 
 ---
 
@@ -74,7 +59,7 @@ gh workflow run release.yml \
 2. **Trigger required checks & squash-merge the Release PR** (with user confirmation):
    - Because `release-please` opens PRs with `GITHUB_TOKEN`, trigger required CI checks via `gh pr close <PR#> && gh pr reopen <PR#>` (or `gh pr update-branch <PR#>` if behind `master`) and wait for all required checks to pass.
    - Squash-merge keeping the title `chore(master): release X.Y.Z`.
-3. **Watch `Release & Preview` until the `npm-publish` approval gate**:
+3. **Watch `Release` until the `npm-publish` approval gate**:
    - Track the `release.yml` run triggered on the merge commit until `Stage on npm (OIDC Trusted Publishing)` enters status `waiting`.
    - Provide the direct GitHub Actions run URL so the maintainer can click **Review deployments -> Approve `npm-publish`**.
 4. **2FA Approval on `npmjs.com`**:
