@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Authorizes and resolves a maintainer `/preview` PR comment trigger from `issue_comment`.
+ * Resolves and validates a maintainer `/preview` PR comment trigger from `issue_comment`.
  *
  * Usage (comment on any open PR):
  *   /preview                 -> deploys main demo only to /pr-<N>/
@@ -8,8 +8,11 @@
  *
  * Security:
  *   - Must ONLY run from trusted `master` scripts (never PR code).
- *   - Strictly verifies the commenter is a human maintainer with `admin`,
- *     `maintain`, or `write` permission on the repository via GitHub API.
+ *   - Actor authorization (`RepositoryRole` Write/Maintain/Admin only) and
+ *     event restriction (`issue_comment` only) are enforced before runner
+ *     startup by the repository GitHub Actions Policy (`Settings -> Actions -> Policies`),
+ *     with `user.type == 'User'` and `author_association` defense-in-depth in
+ *     `.github/workflows/pr-preview.yml`.
  *   - Pins the PR's exact 40-char `head.sha` at comment time so downstream
  *     checkout verifies `git rev-parse HEAD == target_sha` BEFORE `npm ci`
  *     (prevents TOCTOU force-push attacks).
@@ -20,7 +23,6 @@
  *   REPOSITORY     - owner/repo
  *   PR_NUMBER      - Numeric PR number from github.event.issue.number
  *   COMMENT_ID     - Numeric comment ID from github.event.comment.id
- *   COMMENT_USER   - Comment author login
  *   COMMENT_BODY   - Raw comment text
  *   GITHUB_OUTPUT  - Path to GitHub Actions step output file
  */
@@ -30,7 +32,6 @@ import fs from 'node:fs';
 const repo = process.env['REPOSITORY'] || '';
 const prNumber = process.env['PR_NUMBER'] || '';
 const commentId = process.env['COMMENT_ID'] || '';
-const commentUser = process.env['COMMENT_USER'] || '';
 const commentBody = (process.env['COMMENT_BODY'] || '').trim();
 const outputFile = process.env['GITHUB_OUTPUT'];
 
@@ -58,31 +59,6 @@ if (!cmdMatch) {
 }
 
 const deployExample = Boolean(cmdMatch[1]);
-
-if (!commentUser || commentUser.endsWith('[bot]') || !/^[A-Za-z0-9-]+$/.test(commentUser)) {
-  console.log(`Ignoring /preview from non-human or invalid user '${commentUser}'.`);
-  writeOutputs({ authorized: 'false' });
-  process.exit(0);
-}
-
-let permission = 'none';
-try {
-  permission = execFileSync(
-    'gh',
-    ['api', `repos/${repo}/collaborators/${commentUser}/permission`, '--jq', '.permission'],
-    { encoding: 'utf8' }
-  ).trim();
-} catch {
-  console.log(`User '${commentUser}' is not a collaborator; ignoring /preview.`);
-  writeOutputs({ authorized: 'false' });
-  process.exit(0);
-}
-
-if (!['admin', 'maintain', 'write'].includes(permission)) {
-  console.log(`User '${commentUser}' has insufficient permission '${permission}'; ignoring /preview.`);
-  writeOutputs({ authorized: 'false' });
-  process.exit(0);
-}
 
 const prRaw = execFileSync(
   'gh',
@@ -124,7 +100,7 @@ if (/^[0-9]+$/.test(commentId)) {
 
 const subpath = `pr-${prNumber}`;
 console.log(
-  `Authorized /preview by ${commentUser} (${permission}) for PR #${prNumber} @ ${targetSha} (subpath=${subpath}, deploy_example=${deployExample})`
+  `Resolved /preview for PR #${prNumber} @ ${targetSha} (subpath=${subpath}, deploy_example=${deployExample})`
 );
 
 writeOutputs({

@@ -47,7 +47,7 @@ Once the user confirms after diff review, comment `/preview` on the PR:
 gh pr comment <PR_NUMBER> -R bithost-gmbh/ngx-mat-select-search --body "/preview"
 ```
 
-- Workflow `.github/workflows/pr-preview.yml` verifies maintainer permission (`admin`/`maintain`/`write`), reacts with 👀, pins the exact `head.sha` (TOCTOU-safe), builds in an isolated zero-secret VM, preserves live `/`, deploys `/pr-<PR_NUMBER>/`, and posts (or updates in-place) the clickable link directly on the PR.
+- Workflow `.github/workflows/pr-preview.yml` is restricted to maintainers (`Write`/`Maintain`/`Admin` roles, `issue_comment` only) by a repository GitHub Actions Policy (`Settings -> Actions -> Policies`) with YAML `author_association` defense-in-depth; it validates `/preview` and open PR state, reacts with 👀, pins the exact `head.sha` (TOCTOU-safe), builds in an isolated zero-secret VM, preserves live `/`, deploys `/pr-<PR_NUMBER>/`, and posts (or updates in-place) the clickable link directly on the PR.
 - Comment `/preview --with-example` to also pack the `.tgz` into `ngx-mat-select-search-example`, deploy `https://bithost-gmbh.github.io/ngx-mat-select-search-example/pr-<PR_NUMBER>/`, and run live Playwright E2E.
 
 ### Manual fallback (`workflow_dispatch` on `release.yml`)
