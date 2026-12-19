@@ -37,7 +37,7 @@ npm run build-lib          # Build partial-Ivy npm package into dist-lib/
 You don't need to leave the PR page or build the example app:
 
 1. Inspect the PR diff first.
-2. Comment **`/preview`** directly on the PR (in GitHub web or mobile) -> `.github/workflows/pr-preview.yml` verifies maintainer write/maintain/admin access, pins `head.sha`, reacts with 👀, builds the demo in an isolated zero-secret VM, deploys `https://bithost-gmbh.github.io/ngx-mat-select-search/pr-<PR_NUMBER>/` (leaving live `/` intact), and **posts (or updates in-place) the clickable link directly on the PR**.
+2. Comment **`/preview`** directly on the PR (in GitHub web or mobile) -> restricted before runner startup by a repository GitHub Actions Policy (`Settings -> Actions -> Policies`, Write/Maintain/Admin roles & `issue_comment` only, with YAML `author_association` defense-in-depth), `.github/workflows/pr-preview.yml` validates the command and open PR state, pins `head.sha`, reacts with 👀, builds the demo in an isolated zero-secret VM, deploys `https://bithost-gmbh.github.io/ngx-mat-select-search/pr-<PR_NUMBER>/` (leaving live `/` intact), and **posts (or updates in-place) the clickable link directly on the PR**.
 3. Want the example app + live Playwright E2E too? Comment **`/preview --with-example`** instead (also deploys `https://bithost-gmbh.github.io/ngx-mat-select-search-example/pr-<PR_NUMBER>/`).
 
 ### Manual alternative (`Actions -> Release & Preview -> Run workflow`)

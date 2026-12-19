@@ -8,10 +8,15 @@
 #     ngx-mat-select-search-example at /pr-<N>/ with live Playwright E2E.
 #
 # Security & job-isolation model (only maintainers are trusted):
+# - Enforced before runner startup by a repository GitHub Actions Policy
+#   (`Settings -> Actions -> Policies`, policy "Restrict PR Preview (/preview) to maintainers"):
+#   - `restrict_actions_actors`: allows only `RepositoryRole` Write, Maintain, and Admin.
+#   - `restrict_action_events`: allows `issue_comment` only.
 # - Triggered solely by `issue_comment` (runs workflow code strictly from `master`,
 #   never uses `pull_request_target`).
-# - `authorize` verifies the commenter has `admin`, `maintain`, or `write`
-#   collaborator permission via GitHub API and pins the PR's exact 40-char `head.sha`.
+# - `authorize` adds YAML defense-in-depth (`user.type == 'User'` and
+#   `author_association` in `OWNER`/`MEMBER`/`COLLABORATOR`), validates the `/preview`
+#   command and open PR state, and pins the PR's exact 40-char `head.sha`.
 # - `build-candidate-demo` runs in an isolated VM (`contents: read`, ZERO secrets,
 #   `persist-credentials: false`, NO `master` Actions cache), checks out `refs/pull/<N>/head`,
 #   asserts `git rev-parse HEAD == target_sha` BEFORE running `npm ci` (prevents TOCTOU
@@ -36,7 +41,10 @@ concurrency:
 jobs:
   authorize:
     name: Authorize /preview Request
-    if: github.event.issue.pull_request && startsWith(github.event.comment.body, '/preview')
+    # Defense-in-depth alongside the repository GitHub Actions Policy
+    # (`Settings -> Actions -> Policies`, scoped to `.github/workflows/pr-preview.yml`),
+    # which blocks unauthorized actors before any runner starts.
+    if: github.event.issue.pull_request && startsWith(github.event.comment.body, '/preview') && github.event.comment.user.type == 'User' && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -57,14 +65,13 @@ jobs:
           path: scripts-repo
           persist-credentials: false
 
-      - name: Verify maintainer permission and pin PR head SHA
+      - name: Validate /preview command and pin PR head SHA
         id: resolve
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.issue.number }}
           COMMENT_ID: ${{ github.event.comment.id }}
-          COMMENT_USER: ${{ github.event.comment.user.login }}
           COMMENT_BODY: ${{ github.event.comment.body }}
         run: node scripts-repo/.github/scripts/resolve-pr-preview.mjs
 
