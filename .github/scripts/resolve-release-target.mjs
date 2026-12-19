@@ -26,7 +26,6 @@ const inputMode = enumValue(process.env['INPUT_MODE'] || '', 'INPUT_MODE', [
   '',
   'release-please',
   'publish',
-  'sync-example',
 ]);
 const releaseCreated = enumValue(process.env['RELEASE_CREATED'] || '', 'RELEASE_CREATED', ['', 'true', 'false']);
 
@@ -88,5 +87,5 @@ if (eventName === 'workflow_dispatch' && inputMode === 'publish') {
   }
 }
 
-console.log(`Resolved target_ref=${target}, target_sha=${targetSha}, subpath=prerelease`);
-writeOutputs({ target_ref: target, target_sha: targetSha, subpath: 'prerelease' });
+console.log(`Resolved target_ref=${target}, target_sha=${targetSha}`);
+writeOutputs({ target_ref: target, target_sha: targetSha });
