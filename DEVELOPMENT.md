@@ -35,8 +35,8 @@ npm run build-lib          # Build partial-Ivy npm package into dist-lib/
 You don't need to leave the PR page or build the example app:
 
 1. Inspect the PR diff first.
-2. Comment **`/preview`** directly on the PR (in GitHub web or mobile) -> restricted before runner startup by a repository GitHub Actions Policy (`Settings -> Actions -> Policies`, Write/Maintain/Admin roles & `issue_comment` only, with YAML `author_association` defense-in-depth), `.github/workflows/pr-preview.yml` validates the command and open PR state, pins `head.sha`, reacts with 👀, builds the demo in an isolated zero-secret VM, deploys `https://bithost-gmbh.github.io/ngx-mat-select-search/pr-<PR_NUMBER>/` (leaving live `/` intact), and **posts (or updates in-place) the clickable link directly on the PR**.
-3. Want the example app + live Playwright E2E too? Comment **`/preview --with-example`** instead (also deploys `https://bithost-gmbh.github.io/ngx-mat-select-search-example/pr-<PR_NUMBER>/`).
+2. Comment **`/preview`** — or **`/preview <sha>`** (recommended for external forks to pin the exact reviewed 7+ char commit SHA) — directly on the PR. Restricted before runner startup by a repository GitHub Actions Policy (`Settings -> Actions -> Policies`, Write/Maintain/Admin roles & `issue_comment` only) with YAML `author_association` + GitHub API permission defense-in-depth, `.github/workflows/pr-preview.yml` validates the command, open PR state, and TOCTOU push timestamps (rejecting fork pushes/force-pushes at or after the comment), reacts with 👀, builds the demo in an isolated zero-secret VM, deploys `https://bithost-gmbh.github.io/ngx-mat-select-search/pr-<PR_NUMBER>/` (leaving live `/` intact), and **posts (or updates in-place) the clickable link directly on the PR**.
+3. Want the example app + live Playwright E2E too? Comment **`/preview --with-example`** (or **`/preview <sha> --with-example`**) instead (also deploys `https://bithost-gmbh.github.io/ngx-mat-select-search-example/pr-<PR_NUMBER>/`).
 
 ### Manual alternative (`Actions -> Release & Preview -> Run workflow`)
 
@@ -46,6 +46,7 @@ For arbitrary branches/tags or custom subpaths, run `release.yml` on branch **`m
 |---|---|
 | **`mode`** | `preview` |
 | **`ref`** | `pull/<PR_NUMBER>/head` (or any branch name, e.g. `feat/my-branch`) |
+| **`expected_sha`** | Optional reviewed commit SHA (or 7+ char prefix) to verify before building (TOCTOU guard) |
 | **`subpath`** | Leave empty to auto-derive `pr-<PR_NUMBER>` (for `pull/<PR_NUMBER>/head`), or provide a lowercase slug like `pr-657` *(never `master` or `prerelease`)* |
 | **`deploy_main_demo`** | `true` (default) — deploys the main repo demo to `https://bithost-gmbh.github.io/ngx-mat-select-search/<subpath>/` while preserving `/` |
 | **`deploy_example_app`** | `true` (default) — optionally also builds the PR's `.tgz` into `ngx-mat-select-search-example`, deploys it to `https://bithost-gmbh.github.io/ngx-mat-select-search-example/<subpath>/` (preserving `/master/`), and runs live Playwright E2E against it |
@@ -58,11 +59,12 @@ gh workflow run release.yml \
   --ref master \
   -f mode=preview \
   -f ref=pull/657/head \
+  -f expected_sha=<reviewed-sha> \
   -f deploy_main_demo=true \
   -f deploy_example_app=false
 ```
 
-> **Security note**: Untrusted PR code runs strictly in isolated build VMs (`contents: read`, zero secrets, `persist-credentials: false`, no `master` Actions cache), and `pr-preview.yml` verifies `HEAD == target_sha` before `npm ci` to block TOCTOU force-pushes. Still inspect an external PR's diff before deploying its compiled frontend bundle to GitHub Pages.
+> **Security note**: Untrusted PR code runs strictly in isolated build VMs (`contents: read`, zero secrets, `persist-credentials: false`, no `cache: npm`), and both `pr-preview.yml` and `release.yml` verify `HEAD == target_sha` before `npm ci`. Because GitHub Pages previews share the `https://bithost-gmbh.github.io` origin (and `issue_comment` / `workflow_dispatch` runs execute on `refs/heads/master`), always inspect an external PR's diff first and prefer `/preview <sha>` (or `expected_sha`) to pin the reviewed commit.
 
 ## Release Process (End-to-End)
 

@@ -9,7 +9,8 @@
 name: Dependabot Auto-Close on Failure
 
 on:
-  workflow_run:
+  # Hardened: never checks out PR code; only closes open PRs authored by dependabot[bot] from this repo
+  workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows:
       - "CI"
       - "Angular Compatibility Matrix"
@@ -18,7 +19,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 jobs:
   close-failing-dependabot-pr:
@@ -28,6 +28,9 @@ jobs:
       github.event.workflow_run.conclusion == 'failure' &&
       github.event.workflow_run.actor.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: Checkout trusted scripts from master
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

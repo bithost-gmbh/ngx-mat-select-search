@@ -23,7 +23,9 @@ import {
   sanitizeGitRef,
   sanitizeGithubLogin,
   sanitizeHexSha,
+  sanitizeHexShaPrefix,
   sanitizeHttpsUrl,
+  sanitizeIsoTimestamp,
   sanitizeNpmTag,
   sanitizePlainText,
   sanitizePort,
@@ -31,6 +33,7 @@ import {
   sanitizeRepoSlug,
   sanitizeSemver,
   sanitizeSemverRange,
+  sanitizeSemverRangeUnion,
   sanitizeSubpath,
 } from './sanitize.mjs';
 
@@ -570,7 +573,152 @@ test('verify-tarball-safe.mjs accepts valid partial-Ivy tarballs and rejects mal
         stdio: 'pipe',
       })
     );
+
+    // Valid @angular/material peerDependencies union and empty directories object
+    const validPeersTgz = buildTarball('valid-peers', (pkgDir) => {
+      fs.writeFileSync(
+        path.join(pkgDir, 'package.json'),
+        JSON.stringify({
+          name: 'ngx-mat-select-search',
+          version: '9.1.0',
+          dependencies: { tslib: '^2.9.1' },
+          peerDependencies: {
+            '@angular/material': '^17.0.0 || ^18.0.0 || ^19.0.0 || ^20.0.0 || ^21.0.0 || ^22.0.0',
+          },
+          directories: {},
+        })
+      );
+    });
+    assert.equal(
+      execFileSync('node', [VERIFY_TARBALL], {
+        env: { ...process.env, TGZ_PATH: validPeersTgz, EXPECTED_VERSION: '9.1.0' },
+        encoding: 'utf8',
+      }),
+      '9.1.0\n'
+    );
+
+    // Malicious peerDependencies package injection / URL
+    const evilPeerPkgTgz = buildTarball('evil-peer-pkg', (pkgDir) => {
+      fs.writeFileSync(
+        path.join(pkgDir, 'package.json'),
+        JSON.stringify({
+          name: 'ngx-mat-select-search',
+          version: '9.1.0',
+          dependencies: { tslib: '^2.9.1' },
+          peerDependencies: {
+            '@angular/material': '^22.0.0',
+            'evil-pkg': 'https://attacker.example/evil.tgz',
+          },
+        })
+      );
+    });
+    assert.throws(() =>
+      execFileSync('node', [VERIFY_TARBALL], {
+        env: { ...process.env, TGZ_PATH: evilPeerPkgTgz },
+        stdio: 'pipe',
+      })
+    );
+
+    // Malicious @angular/material peerDependency specifier (URL / wildcard / prerelease)
+    for (const [label, spec] of [
+      ['url', 'https://attacker.example/mat.tgz'],
+      ['npm-alias', 'npm:evil@1.0.0'],
+      ['wildcard', '*'],
+      ['prerelease', '^22.0.0-next.0'],
+    ]) {
+      const badPeerSpecTgz = buildTarball(`bad-peer-spec-${label}`, (pkgDir) => {
+        fs.writeFileSync(
+          path.join(pkgDir, 'package.json'),
+          JSON.stringify({
+            name: 'ngx-mat-select-search',
+            version: '9.1.0',
+            dependencies: { tslib: '^2.9.1' },
+            peerDependencies: { '@angular/material': spec },
+          })
+        );
+      });
+      assert.throws(() =>
+        execFileSync('node', [VERIFY_TARBALL], {
+          env: { ...process.env, TGZ_PATH: badPeerSpecTgz },
+          stdio: 'pipe',
+        })
+      );
+    }
+
+    // Forbidden manifest fields: directories.bin, peerDependenciesMeta, workspaces, schematics
+    for (const [label, extra] of [
+      ['directories-bin', { directories: { bin: 'fesm2022' } }],
+      ['peer-meta', { peerDependenciesMeta: { '@angular/material': { optional: true } } }],
+      ['workspaces', { workspaces: ['packages/*'] }],
+      ['schematics', { schematics: './fesm2022/ngx-mat-select-search.mjs' }],
+      ['ng-update', { 'ng-update': { migrations: './fesm2022/m.json' } }],
+    ]) {
+      const forbiddenTgz = buildTarball(`forbidden-${label}`, (pkgDir) => {
+        fs.writeFileSync(
+          path.join(pkgDir, 'package.json'),
+          JSON.stringify({
+            name: 'ngx-mat-select-search',
+            version: '9.1.0',
+            dependencies: { tslib: '^2.9.1' },
+            ...extra,
+          })
+        );
+      });
+      assert.throws(() =>
+        execFileSync('node', [VERIFY_TARBALL], {
+          env: { ...process.env, TGZ_PATH: forbiddenTgz },
+          stdio: 'pipe',
+        })
+      );
+    }
+
+    // Duplicate tar entry path (shadowing attack)
+    const dupRoot = path.join(tmpDir, 'dup-entry');
+    const dupPkgDir = path.join(dupRoot, 'package');
+    fs.mkdirSync(path.join(dupPkgDir, 'fesm2022'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dupPkgDir, 'package.json'),
+      JSON.stringify({ name: 'ngx-mat-select-search', version: '9.1.0', dependencies: { tslib: '^2.9.1' } })
+    );
+    fs.writeFileSync(path.join(dupPkgDir, 'fesm2022', 'ngx-mat-select-search.mjs'), 'export {};\n');
+    const dupTar = path.join(tmpDir, 'dup-entry.tar');
+    const dupTgz = path.join(tmpDir, 'dup-entry.tgz');
+    execFileSync('tar', ['-cf', dupTar, '-C', dupRoot, 'package']);
+    execFileSync('tar', ['-rf', dupTar, '-C', dupRoot, 'package/fesm2022/ngx-mat-select-search.mjs']);
+    execFileSync('gzip', ['-c', dupTar], { stdio: ['ignore', fs.openSync(dupTgz, 'w'), 'pipe'] });
+    assert.throws(() =>
+      execFileSync('node', [VERIFY_TARBALL], {
+        env: { ...process.env, TGZ_PATH: dupTgz },
+        stdio: 'pipe',
+      })
+    );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('sanitizeHexShaPrefix, sanitizeIsoTimestamp, sanitizeSemverRangeUnion, and bash sanitize_hex_sha_prefix', () => {
+  assert.equal(sanitizeHexShaPrefix('A1B2C3D', 'SHA'), 'a1b2c3d');
+  assert.equal(sanitizeHexShaPrefix('a'.repeat(40), 'SHA'), 'a'.repeat(40));
+  for (const bad of ['', 'abc123', 'a'.repeat(41), 'a1b2c3g', 'a1b2c3d\n', 'а1b2c3d']) {
+    assert.throws(() => sanitizeHexShaPrefix(bad, 'SHA'));
+  }
+
+  assert.equal(sanitizeIsoTimestamp('2026-12-19T11:00:00Z', 'TS'), '2026-12-19T11:00:00Z');
+  assert.equal(sanitizeIsoTimestamp('2026-12-19T11:00:00.123Z', 'TS'), '2026-12-19T11:00:00.123Z');
+  for (const bad of ['', '2026-12-19', '2026-12-19T11:00:00+00:00', '2026-12-19T11:00:00Z\n', 'not-a-date-00:00:00Z']) {
+    assert.throws(() => sanitizeIsoTimestamp(bad, 'TS'));
+  }
+
+  assert.equal(
+    sanitizeSemverRangeUnion('^17.0.0 || ^18.0.0 || ^22.0.0', 'PEERS'),
+    '^17.0.0 || ^18.0.0 || ^22.0.0'
+  );
+  for (const bad of ['', '*', 'https://evil.com/a.tgz', '^17.0.0 | ^18.0.0', '^17.0.0 || ', '^22.0.0-rc.1']) {
+    assert.throws(() => sanitizeSemverRangeUnion(bad, 'PEERS'));
+  }
+
+  assert.equal(runBashSanitizer('sanitize_hex_sha_prefix', ['A1B2C3D', 'SHA']).stdout, 'a1b2c3d');
+  assert.notEqual(runBashSanitizer('sanitize_hex_sha_prefix', ['abc123', 'SHA']).status, 0);
+  assert.notEqual(runBashSanitizer('sanitize_hex_sha_prefix', ['a1b2c3d\n', 'SHA']).status, 0);
 });

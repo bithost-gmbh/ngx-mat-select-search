@@ -41,14 +41,14 @@ When asked to review an open PR (`gh pr view <N> -R bithost-gmbh/ngx-mat-select-
 ## 2. Triggering a Live PR Demo Preview
 
 ### Fast path (directly on the PR — main demo only, ~2 min)
-Once the user confirms after diff review, comment `/preview` on the PR:
+Once the user confirms after diff review, comment `/preview <7-char-head-sha>` (pinning the reviewed commit SHA to prevent TOCTOU force-push races) on the PR:
 
 ```bash
-gh pr comment <PR_NUMBER> -R bithost-gmbh/ngx-mat-select-search --body "/preview"
+gh pr comment <PR_NUMBER> -R bithost-gmbh/ngx-mat-select-search --body "/preview <HEAD_SHA_PREFIX>"
 ```
 
-- Workflow `.github/workflows/pr-preview.yml` is restricted to maintainers (`Write`/`Maintain`/`Admin` roles, `issue_comment` only) by a repository GitHub Actions Policy (`Settings -> Actions -> Policies`) with YAML `author_association` defense-in-depth; it validates `/preview` and open PR state, reacts with 👀, pins the exact `head.sha` (TOCTOU-safe), builds in an isolated zero-secret VM, preserves live `/`, deploys `/pr-<PR_NUMBER>/`, and posts (or updates in-place) the clickable link directly on the PR.
-- Comment `/preview --with-example` to also pack the `.tgz` into `ngx-mat-select-search-example`, deploy `https://bithost-gmbh.github.io/ngx-mat-select-search-example/pr-<PR_NUMBER>/`, and run live Playwright E2E.
+- Workflow `.github/workflows/pr-preview.yml` is restricted to maintainers (`Write`/`Maintain`/`Admin` roles, `issue_comment` only) by a repository GitHub Actions Policy (`Settings -> Actions -> Policies`) with YAML `author_association` + GitHub API permission defense-in-depth; it validates `/preview` (and optional `<sha>` prefix, or checks fork `pushed_at` / PR force-push timeline timestamps against `comment.created_at`) and open PR state, reacts with 👀, pins the exact `head.sha`, builds in an isolated zero-secret VM, preserves live `/`, deploys `/pr-<PR_NUMBER>/`, and posts (or updates in-place) the clickable link directly on the PR.
+- Comment `/preview <HEAD_SHA_PREFIX> --with-example` (or `/preview --with-example`) to also pack the `.tgz` into `ngx-mat-select-search-example`, deploy `https://bithost-gmbh.github.io/ngx-mat-select-search-example/pr-<PR_NUMBER>/`, and run live Playwright E2E.
 
 ### Manual fallback (`workflow_dispatch` on `release.yml`)
 Useful for testing arbitrary branches/tags or custom subpaths (also auto-posts/updates the preview link comment on the PR when `ref` is `pull/<PR_NUMBER>/head`):
@@ -59,6 +59,7 @@ gh workflow run release.yml \
   --ref master \
   -f mode=preview \
   -f ref=pull/<PR_NUMBER>/head \
+  -f expected_sha=<HEAD_SHA_PREFIX> \
   -f deploy_main_demo=true \
   -f deploy_example_app=false
 ```

@@ -62,6 +62,7 @@ export const CHAR_MAPS = Object.freeze({
   SEMVER_IDENT: makeCharMap(`${ALNUM}-`),
   NPM_TAG: makeCharMap(`${ALNUM}._-`),
   NPM_PKG_NAME: makeCharMap(`${DIGITS}${LOWER}._-`),
+  NPM_SCOPED_PKG_NAME: makeCharMap(`${DIGITS}${LOWER}@/._-`),
   PATH_SEGMENT: makeCharMap(`${ALNUM}._-`),
   FILE_PATH: makeCharMap(`${ALNUM}._/@+-`),
   PLAIN_TEXT: makeCharMap(`${ALNUM} ._-`),
@@ -192,6 +193,56 @@ export function sanitizeHexSha(raw, name = 'sha') {
   const clean = lower.join('');
   if (clean.length !== 40) {
     throw new Error(`Invalid ${name}: canonical SHA length mismatch`);
+  }
+  return clean;
+}
+
+/**
+ * Validates a hex commit SHA prefix (default 7..40 chars) and canonicalizes it
+ * to lowercase `0-9a-f`.
+ *
+ * @param {unknown} raw
+ * @param {string} [name='sha_prefix']
+ * @param {{ minLen?: number, maxLen?: number }} [options]
+ * @returns {string}
+ */
+export function sanitizeHexShaPrefix(
+  raw,
+  name = 'sha_prefix',
+  { minLen = 7, maxLen = 40 } = {}
+) {
+  const copied = copyAllowedChars(raw, CHAR_MAPS.HEX, { name, minLen, maxLen });
+  const lower = new Array(copied.length);
+  for (let i = 0; i < copied.length; i++) {
+    const mapped = HEX_LOWER_MAP.get(copied.charAt(i));
+    if (mapped === undefined) {
+      throw new Error(`Invalid ${name}: disallowed hex character at index ${i}`);
+    }
+    lower[i] = mapped;
+  }
+  const clean = lower.join('');
+  if (clean.length !== copied.length) {
+    throw new Error(`Invalid ${name}: canonical SHA prefix length mismatch`);
+  }
+  return clean;
+}
+
+const ISO_TS_CHAR_MAP = makeCharMap(`${DIGITS}-:TZ.`);
+
+/**
+ * Validates and reconstructs a strict UTC ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SS(.sss)?Z`).
+ *
+ * @param {unknown} raw
+ * @param {string} [name='timestamp']
+ * @returns {string}
+ */
+export function sanitizeIsoTimestamp(raw, name = 'timestamp') {
+  const clean = copyAllowedChars(raw, ISO_TS_CHAR_MAP, { name, minLen: 20, maxLen: 24 });
+  if (
+    !/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{3})?Z$/.test(clean) ||
+    !Number.isFinite(Date.parse(clean))
+  ) {
+    throw new Error(`Invalid ${name}: malformed UTC ISO-8601 timestamp`);
   }
   return clean;
 }
@@ -459,6 +510,50 @@ export function sanitizeSemverRange(raw, name = 'semver_range') {
     throw new Error(`Invalid ${name}: canonical reconstruction mismatch`);
   }
   return clean;
+}
+
+const SEMVER_UNION_CHAR_MAP = makeCharMap(`${ALNUM}.-^~ |`);
+
+/**
+ * Validates and reconstructs a `||`-separated union of single-version npm semver
+ * ranges (e.g. `^17.0.0 || ^18.0.0 || ^22.0.0`). Rejects URLs, `npm:`/`file:`/`git:`
+ * specifiers, wildcards, and (by default) prerelease identifiers.
+ *
+ * @param {unknown} raw
+ * @param {string} [name='semver_range_union']
+ * @param {{ allowPrerelease?: boolean, maxTerms?: number }} [options]
+ * @returns {string}
+ */
+export function sanitizeSemverRangeUnion(
+  raw,
+  name = 'semver_range_union',
+  { allowPrerelease = false, maxTerms = 20 } = {}
+) {
+  const preClean = copyAllowedChars(raw, SEMVER_UNION_CHAR_MAP, {
+    name,
+    minLen: 5,
+    maxLen: 512,
+  });
+  if (preClean !== preClean.trim()) {
+    throw new Error(`Invalid ${name}: leading or trailing whitespace is forbidden`);
+  }
+  const rawTerms = preClean.split('||');
+  if (rawTerms.length < 1 || rawTerms.length > maxTerms) {
+    throw new Error(`Invalid ${name}: term count ${rawTerms.length} outside [1, ${maxTerms}]`);
+  }
+  const cleanTerms = new Array(rawTerms.length);
+  for (let i = 0; i < rawTerms.length; i++) {
+    const term = rawTerms[i].trim();
+    if (term.length === 0 || term.includes('|')) {
+      throw new Error(`Invalid ${name}: malformed union term at index ${i}`);
+    }
+    const cleanTerm = sanitizeSemverRange(term, `${name}[${i}]`);
+    if (!allowPrerelease && cleanTerm.includes('-')) {
+      throw new Error(`Invalid ${name}: prerelease range is forbidden at index ${i}`);
+    }
+    cleanTerms[i] = cleanTerm;
+  }
+  return cleanTerms.join(' || ');
 }
 
 /**
