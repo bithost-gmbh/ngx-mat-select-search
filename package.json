@@ -61,7 +61,7 @@
     "ng-packagr": "^22.3.0",
     "rxjs": "^7.8.2",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.76.0",
+    "typescript-eslint": "8.77.0",
     "zone.js": "^0.16.4"
   },
   "dependencies": {
